@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+  <title>ORMAN: Hayatta Kalma</title>
+  <link rel="stylesheet" href="./src/styles/main.css" />
+</head>
+<body>
+  <canvas id="game-canvas" role="img" aria-label="3D Orman Hayatta Kalma Dünyası"></canvas>
+
+  <div id="vignette-cold" aria-hidden="true"></div>
+  <div id="vignette-damage" aria-hidden="true"></div>
+  <div id="cave-fade" aria-hidden="true"></div>
+
+  <!-- Title Screen Overlay (Live 3D Scene Behind) -->
+  <section id="title-screen" aria-label="Ana Menü">
+    <div class="title-brand">
+      <h1>ORMAN</h1>
+      <p>3D HAYATTA KALMA</p>
+    </div>
+
+    <div class="title-menu">
+      <button type="button" id="btn-continue" class="menu-btn primary" hidden>Devam Et</button>
+      <button type="button" id="btn-new-game" class="menu-btn primary">Yeni Oyun</button>
+      <button type="button" id="btn-settings-title" class="menu-btn">Ayarlar</button>
+      <button type="button" id="btn-exit-title" class="menu-btn" hidden>Çıkış</button>
+    </div>
+
+    <div class="title-foot">
+      Yatay Android • Çevrimdışı 3D Hayatta Kalma • Uçak Enkazı • İnşa • Mağara • Yamyamlar
+    </div>
+  </section>
+
+  <!-- In-Game HUD -->
+  <div id="hud" hidden>
+    <!-- Full-height Touch Input Zones -->
+    <div id="joystick-zone" aria-hidden="true"></div>
+    <div id="look-zone" aria-hidden="true"></div>
+    <div id="floating-joystick" aria-hidden="true">
+      <div id="joystick-thumb"></div>
+    </div>
+
+    <!-- Top Bar -->
+    <header class="hud-top">
+      <div class="hud-top-left">
+        <div class="hud-status-row">
+          <span class="badge" id="compass-dir">K</span>
+          <span class="badge" id="hud-daytime">Gün 1 • 08:30</span>
+          <span id="stealth-eye" title="Gizlilik Durumu" aria-label="Gizlilik Durumu">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>
+            </svg>
+          </span>
+          <span class="badge" id="hud-fps" hidden>60 FPS</span>
+        </div>
+        <div id="hud-objective">Uçak enkazındaki bavulları kır, ağaç kes ve ateş yak.</div>
+      </div>
+
+      <div class="hud-top-center">
+        <div id="hud-hotbar" aria-label="Hızlı Silah Slotları"></div>
+      </div>
+
+      <div class="hud-top-right">
+        <button type="button" class="hud-icon-btn" id="btn-open-book" aria-label="Hayatta Kalma Rehberi">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 5a2 2 0 0 1 2-2h6v18H6a2 2 0 0 1-2-2V5z"/><path d="M20 5a2 2 0 0 0-2-2h-6v18h6a2 2 0 0 0 2-2V5z"/>
+          </svg>
+          <span class="lbl">Rehber</span>
+        </button>
+        <button type="button" class="hud-icon-btn" id="btn-open-inv" aria-label="Çanta ve Üretim">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="4" y="7" width="16" height="13" rx="2"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/>
+          </svg>
+          <span class="lbl">Çanta</span>
+        </button>
+        <button type="button" class="hud-icon-btn" id="btn-open-map" aria-label="Harita">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M9 18l-6 3V6l6-3 6 3 6-3v15l-6 3-6-3z"/><path d="M9 3v15M15 6v15"/>
+          </svg>
+        </button>
+        <button type="button" class="hud-icon-btn" id="btn-open-pause" aria-label="Duraklat">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+            <path d="M8 5v14M16 5v14"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="crosshair" aria-hidden="true"></div>
+    <div id="interact-prompt" hidden><span id="interact-text">Etkileşim</span></div>
+    <div id="hud-toast" role="status" aria-live="polite"></div>
+
+    <!-- Blueprint Placement Action Bar -->
+    <div id="blueprint-bar" hidden>
+      <button type="button" id="btn-bp-rotate" class="bp-act-btn">↻ Döndür</button>
+      <button type="button" id="btn-bp-confirm" class="bp-act-btn confirm">✓ Yerleştir</button>
+      <button type="button" id="btn-bp-cancel" class="bp-act-btn cancel">✕ İptal</button>
+    </div>
+
+    <!-- Bottom Left -->
+    <div class="hud-bottom-left">
+      <button type="button" id="btn-sprint" aria-label="Koşu Değiştir">KOŞ</button>
+      <button type="button" id="btn-drop-log" hidden>Kütük Bırak <span id="log-count"></span></button>
+    </div>
+
+    <!-- Survival Vitals Cluster -->
+    <div id="vitals-cluster" aria-label="Hayatta Kalma Göstergeleri">
+      <div class="vital-rings">
+        <div class="ring" id="vital-hunger" style="--ring-color:#d9953b;" title="Açlık"><span>🍖</span></div>
+        <div class="ring" id="vital-thirst" style="--ring-color:#4fa7d4;" title="Susuzluk"><span>💧</span></div>
+        <div class="ring" id="vital-cold" style="--ring-color:#88d1f5;" title="Soğukluk"><span>❄</span></div>
+        <div class="ring" id="vital-sanity" style="--ring-color:#b5b0a1;" title="Akıl Sağlığı"><span>◉</span></div>
+      </div>
+      <div class="bar-track" aria-label="Can ve Zırh">
+        <div class="bar-fill" id="bar-health" style="width:100%;"></div>
+        <div class="bar-fill" id="bar-armor" style="width:0%;"></div>
+      </div>
+      <div class="bar-track" aria-label="Dayanıklılık ve Enerji">
+        <div class="bar-fill" id="bar-energy" style="width:100%;"></div>
+        <div class="bar-fill" id="bar-stamina" style="width:100%;"></div>
+      </div>
+    </div>
+
+    <!-- Right-Thumb Touch Action Buttons -->
+    <div id="touch-right-controls">
+      <button type="button" class="tbtn" id="btn-lighter" aria-label="Çakmak Aç Kapat">Çakmak</button>
+      <button type="button" class="tbtn" id="btn-jump" aria-label="Zıpla">Zıpla</button>
+      <button type="button" class="tbtn" id="btn-crouch" aria-label="Çömel">Çömel</button>
+      <button type="button" class="tbtn" id="btn-interact" aria-label="Etkileşim">Al / Kullan</button>
+      <button type="button" class="tbtn" id="btn-block" aria-label="Blokla">Blok</button>
+      <button type="button" class="tbtn" id="btn-attack" aria-label="Saldır veya Kes">VUR</button>
+    </div>
+  </div>
+
+  <!-- Native Modal Dialog: Survival Guide (Rehber) -->
+  <dialog id="dialog-book" aria-labelledby="book-title" closedby="any">
+    <div class="modal-card book-card">
+      <div class="modal-head">
+        <h1 id="book-title">Hayatta Kalma Rehberi</h1>
+        <form method="dialog"><button type="submit" class="btn-close" aria-label="Kapat">✕</button></form>
+      </div>
+      <div class="book-tabs">
+        <button type="button" class="book-tab active" data-tab="Barınak">Barınak</button>
+        <button type="button" class="book-tab" data-tab="Ateş">Ateş & Işık</button>
+        <button type="button" class="book-tab" data-tab="Savunma">Savunma</button>
+        <button type="button" class="book-tab" data-tab="Yiyecek">Yiyecek & Su</button>
+      </div>
+      <div id="book-grid"></div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Inventory & Crafting Mat -->
+  <dialog id="dialog-inventory" aria-labelledby="inv-title" closedby="any">
+    <div class="modal-card tarp-card">
+      <div class="modal-head">
+        <h1 id="inv-title">Çanta & Üretim Matı <small id="inv-armor-readout" style="font-size:0.75rem;color:#d6caaa;margin-left:8px;"></small></h1>
+        <form method="dialog"><button type="submit" class="btn-close" aria-label="Kapat">✕</button></form>
+      </div>
+      <div class="inv-split">
+        <div id="inv-grid" aria-label="Eşyalar"></div>
+        <div id="craft-list" aria-label="Üretim Tarifleri"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Peninsula Map -->
+  <dialog id="dialog-map" aria-labelledby="map-title" closedby="any">
+    <div class="modal-card book-card compact-dialog" style="max-width:560px;">
+      <div class="modal-head">
+        <h1 id="map-title">Yarımada Haritası</h1>
+        <form method="dialog"><button type="submit" class="btn-close" aria-label="Kapat">✕</button></form>
+      </div>
+      <div class="map-wrap">
+        <canvas id="map-canvas" width="480" height="280"></canvas>
+        <small>Beyaz Ok: Sen • Kırmızı: Uçak Enkazı • Siyah: Kuzey Mağarası • Turuncu: Ateş</small>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Pause -->
+  <dialog id="dialog-pause" aria-labelledby="pause-title">
+    <div class="modal-card compact-dialog">
+      <div class="modal-head">
+        <h1 id="pause-title">Oyun Duraklatıldı</h1>
+        <form method="dialog"><button type="submit" class="btn-close" aria-label="Devam Et">✕</button></form>
+      </div>
+      <div class="dialog-body">
+        <button type="button" id="btn-resume" class="menu-btn primary" autofocus>Devam Et</button>
+        <button type="button" id="btn-quick-save" class="menu-btn">Hızlı Kaydet</button>
+        <button type="button" id="btn-pause-settings" class="menu-btn">Ayarlar</button>
+        <button type="button" id="btn-return-title" class="menu-btn">Ana Menüye Dön</button>
+        <button type="button" id="btn-exit-pause" class="menu-btn" hidden>Uygulamadan Çık</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Settings -->
+  <dialog id="dialog-settings" aria-labelledby="settings-title" closedby="any">
+    <div class="modal-card compact-dialog">
+      <div class="modal-head">
+        <h1 id="settings-title">Ayarlar</h1>
+        <form method="dialog"><button type="submit" class="btn-close" aria-label="Kapat">✕</button></form>
+      </div>
+      <div class="dialog-body">
+        <label class="setting-row">Grafik Kalitesi
+          <select id="set-quality">
+            <option value="low">Düşük (Maks. FPS)</option>
+            <option value="medium" selected>Orta (Dengeli)</option>
+            <option value="high">Yüksek (Detaylı)</option>
+          </select>
+        </label>
+        <label class="setting-row">Kamera Hassasiyeti
+          <input type="range" id="set-sens" min="0.4" max="2.2" step="0.1" value="1.0" />
+        </label>
+        <label class="setting-row">Y Eksenini Ters Çevir
+          <input type="checkbox" id="set-invert" />
+        </label>
+        <label class="setting-row">Ses Seviyesi
+          <input type="range" id="set-volume" min="0" max="1" step="0.05" value="0.7" />
+        </label>
+        <label class="setting-row">Dokunmatik Tuşlar
+          <select id="set-touch">
+            <option value="auto" selected>Otomatik</option>
+            <option value="always">Her Zaman Göster</option>
+            <option value="hide">Gizle</option>
+          </select>
+        </label>
+        <label class="setting-row">FPS Göstergesi
+          <input type="checkbox" id="set-fps" />
+        </label>
+        <button type="button" id="btn-save-settings" class="menu-btn primary">Kaydet</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Death / Cave Abduction -->
+  <dialog id="dialog-death" aria-labelledby="death-title" closedby="none">
+    <div class="modal-card compact-dialog">
+      <div class="modal-head">
+        <h1 id="death-title">Bayıldın...</h1>
+      </div>
+      <div class="dialog-body">
+        <p id="death-desc" style="margin:0;color:#dfd4c0;font-size:0.9rem;">Yamyamlar seni bilinçsiz halde karanlık mağaraya sürükledi.</p>
+        <button type="button" id="btn-wake-cave" class="menu-btn primary">Mağarada Uyan</button>
+        <button type="button" id="btn-reload-save" class="menu-btn">Son Kaydı Yükle</button>
+        <button type="button" id="btn-death-title" class="menu-btn">Ana Menü</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
