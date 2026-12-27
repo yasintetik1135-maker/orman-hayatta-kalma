@@ -3,7 +3,7 @@
 *The Forest* benzeri, tamamen **çevrimdışı**, **yatay (`sensorLandscape`)** çalışan **Android** 3D hayatta kalma oyunu.
 
 ## İndirme ve Kurulum
-1. **Releases** sayfasından en güncel **`OrmanHayattaKalma.apk`** (3.3 MB) dosyasını Android telefonuna indir.
+1. Direkt indir: **[OrmanHayattaKalma.apk İndir (3.3 MB)](https://github.com/yasintetik1135-maker/orman-hayatta-kalma/raw/main/OrmanHayattaKalma.apk)** (veya **Releases** sayfasından aç).
 2. İndirilen APK dosyasına dokun ve gerekirse **Bilinmeyen kaynaklardan yükleme** iznini etkinleştir.
 3. Yüklemeyi tamamlayıp oyunu aç; oyun otomatik olarak yatay ekranda başlayacaktır.
 
