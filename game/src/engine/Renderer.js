@@ -1,29 +1,56 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
+
+class ViewModelPass extends Pass {
+  constructor(vmScene, vmCamera) {
+    super();
+    this.vmScene = vmScene;
+    this.vmCamera = vmCamera;
+    this.needsSwap = false;
+    this.enabled = true;
+  }
+
+  render(renderer, writeBuffer, readBuffer) {
+    renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
+    renderer.clearDepth();
+    renderer.render(this.vmScene, this.vmCamera);
+  }
+}
 
 export const QUALITY_PRESETS = {
   low: {
-    pixelRatioCap: 0.9,
+    pixelRatioCap: 1.0,
     shadowMapSize: 512,
     shadowsEnabled: false,
-    grassCount: 180,
-    far: 155,
-    fogScale: 1.25
+    postProcess: false,
+    grassCount: 240,
+    fernCount: 90,
+    far: 170,
+    fogScale: 1.2
   },
   medium: {
-    pixelRatioCap: 1.25,
+    pixelRatioCap: 1.35,
     shadowMapSize: 1024,
     shadowsEnabled: true,
-    grassCount: 420,
-    far: 195,
+    postProcess: true,
+    grassCount: 460,
+    fernCount: 190,
+    far: 215,
     fogScale: 1.0
   },
   high: {
-    pixelRatioCap: 1.6,
+    pixelRatioCap: 1.75,
     shadowMapSize: 2048,
     shadowsEnabled: true,
+    postProcess: true,
     grassCount: 680,
-    far: 240,
-    fogScale: 0.88
+    fernCount: 280,
+    far: 260,
+    fogScale: 0.86
   }
 };
 
@@ -40,17 +67,17 @@ export class GameRenderer {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.24;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = QUALITY_PRESETS[this.quality].shadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.autoClear = false;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x7ca2ba);
-    this.scene.fog = new THREE.FogExp2(0x88a9ba, 0.0088);
+    this.scene.fog = new THREE.FogExp2(0x88a9ba, 0.0068);
 
     this.camera = new THREE.PerspectiveCamera(
-      72,
+      70,
       window.innerWidth / Math.max(1, window.innerHeight),
       0.15,
       QUALITY_PRESETS[this.quality].far
@@ -64,12 +91,28 @@ export class GameRenderer {
       10
     );
 
-    // Dedicated lighting on the viewmodel so hands/axe/lighter are crisp
-    this.vmAmbient = new THREE.HemisphereLight(0xd8e8f5, 0x544a3c, 1.2);
+    this.vmAmbient = new THREE.HemisphereLight(0xd8e8f5, 0x544a3c, 1.05);
     this.viewModelScene.add(this.vmAmbient);
-    this.vmDir = new THREE.DirectionalLight(0xfff4dd, 1.25);
-    this.vmDir.position.set(1.5, 2.5, 2.0);
+    this.vmDir = new THREE.DirectionalLight(0xfff4dd, 1.4);
+    this.vmDir.position.set(1.8, 3.0, 2.2);
     this.viewModelScene.add(this.vmDir);
+
+    // Post-processing pipeline (subtle cinematic bloom on fire, sun glint, glowing mushrooms)
+    this.composer = new EffectComposer(this.renderer);
+    this.renderPass = new RenderPass(this.scene, this.camera);
+    this.vmPass = new ViewModelPass(this.viewModelScene, this.viewModelCamera);
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight)),
+      0.24,
+      0.45,
+      0.90
+    );
+    this.outputPass = new OutputPass();
+
+    this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.vmPass);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(this.outputPass);
 
     this.resize();
     this._onResize = () => this.resize();
@@ -78,6 +121,19 @@ export class GameRenderer {
 
   get preset() {
     return QUALITY_PRESETS[this.quality];
+  }
+
+  setEnvironment(envMap) {
+    if (!envMap) return;
+    this.scene.environment = envMap;
+    this.scene.environmentIntensity = 0.78;
+    this.viewModelScene.environment = envMap;
+    this.viewModelScene.environmentIntensity = 0.92;
+  }
+
+  setEnvironmentIntensity(val) {
+    this.scene.environmentIntensity = val;
+    this.viewModelScene.environmentIntensity = Math.max(0.18, val * 1.15);
   }
 
   setQuality(quality) {
@@ -96,6 +152,9 @@ export class GameRenderer {
     const dpr = Math.min(window.devicePixelRatio || 1, this.preset.pixelRatioCap);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height, false);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(width, height);
+    this.bloomPass.setSize(width, height);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.viewModelCamera.aspect = width / height;
@@ -105,22 +164,28 @@ export class GameRenderer {
   updateViewModelLight(skyColor, groundColor, intensity, dirColor) {
     this.vmAmbient.color.copy(skyColor);
     this.vmAmbient.groundColor.copy(groundColor);
-    this.vmAmbient.intensity = Math.max(0.18, intensity * 0.95);
+    this.vmAmbient.intensity = Math.max(0.22, intensity * 0.95);
     this.vmDir.color.copy(dirColor);
-    this.vmDir.intensity = Math.max(0.08, intensity * 0.85);
+    this.vmDir.intensity = Math.max(0.12, intensity * 1.25);
   }
 
   render(showViewModel = true) {
-    this.renderer.clear(true, true, true);
-    this.renderer.render(this.scene, this.camera);
-    if (showViewModel) {
-      this.renderer.clearDepth();
-      this.renderer.render(this.viewModelScene, this.viewModelCamera);
+    this.vmPass.enabled = showViewModel;
+    if (this.preset.postProcess) {
+      this.composer.render();
+    } else {
+      this.renderer.clear(true, true, true);
+      this.renderer.render(this.scene, this.camera);
+      if (showViewModel) {
+        this.renderer.clearDepth();
+        this.renderer.render(this.viewModelScene, this.viewModelCamera);
+      }
     }
   }
 
   dispose() {
     window.removeEventListener('resize', this._onResize);
+    this.composer.dispose();
     this.renderer.dispose();
   }
 }

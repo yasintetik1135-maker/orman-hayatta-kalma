@@ -6,19 +6,21 @@ export class CannibalAI {
     this.scene = scene;
     this.terrain = terrain;
     this.enemies = [];
-    this.spawnTimer = 115; // Day 1 morning grace period (~2 min)
-    this.lootDrops = [];
+    this.spawnTimer = 115;
 
     this.skinMat = new THREE.MeshStandardMaterial({
       map: textures.get('cannibalSkin'),
-      roughness: 0.72
+      roughness: 0.62,
+      metalness: 0.04
     });
-    this.paleMat = new THREE.MeshStandardMaterial({ color: 0xb7b1a8, roughness: 0.65 });
-    this.eyeMat = new THREE.MeshBasicMaterial({ color: 0xe6e6dc });
+    this.paleMat = new THREE.MeshStandardMaterial({ color: 0xbcb5aa, roughness: 0.56, metalness: 0.06 });
+    this.socketMat = new THREE.MeshStandardMaterial({ color: 0x161210, roughness: 0.9 });
+    this.eyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.55, 1.35) });
+    this.hairMat = new THREE.MeshStandardMaterial({ color: 0x1b1714, roughness: 0.95 });
+    this.clothMat = new THREE.MeshStandardMaterial({ color: 0x3b2c22, roughness: 0.94 });
     this.clubMat = new THREE.MeshStandardMaterial({ color: 0x4d3421, roughness: 0.88 });
-    this.boneMat = new THREE.MeshStandardMaterial({ color: 0xd9cfb8, roughness: 0.75 });
+    this.boneMat = new THREE.MeshStandardMaterial({ color: 0xd9cfb8, roughness: 0.68 });
 
-    // Spawn permanent Cave Brute & Pale Crawler inside the cavern
     this._spawnEnemy('brute', CAVE_ORIGIN.x + 1.5, CAVE_ORIGIN.z - 16.5, true);
     this._spawnEnemy('scout', CAVE_ORIGIN.x - 4.0, CAVE_ORIGIN.z - 8.5, true);
   }
@@ -27,59 +29,85 @@ export class CannibalAI {
     const g = new THREE.Group();
     const isBrute = kind === 'brute';
     const mat = isBrute ? this.paleMat : this.skinMat;
-    const scale = isBrute ? 1.28 : 1.0;
+    const scale = isBrute ? 1.32 : 1.02;
 
-    // Torso
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.72, 0.28), mat);
-    torso.position.set(0, 1.15, 0);
-    torso.castShadow = true;
-    g.add(torso);
+    // Anatomical sculpted torso + pelvis + shoulders
+    const chest = new THREE.Mesh(new THREE.CapsuleGeometry(0.21, 0.34, 6, 12), mat);
+    chest.scale.set(1.12, 1.0, 0.72);
+    chest.position.set(0, 1.24, 0);
+    chest.castShadow = true;
 
-    // Head + eerie pale eyes
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 8, 8), mat);
-    head.position.set(0, 1.68, 0.04);
+    const waist = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.22, 5, 10), mat);
+    waist.scale.set(1.0, 1.0, 0.78);
+    waist.position.set(0, 0.94, 0);
+
+    const loincloth = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.28, 10), this.clothMat);
+    loincloth.position.set(0, 0.82, 0);
+
+    // Bone collar necklace
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.025, 6, 12), this.boneMat);
+    collar.rotation.x = Math.PI / 2 + 0.15;
+    collar.position.set(0, 1.5, 0.02);
+
+    // Sculpted sloped cranium, dark eye sockets, pale glinting irises, wild hair
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.08, 0.16, 8), mat);
+    neck.position.set(0, 1.54, 0.01);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 12), mat);
+    head.scale.set(0.9, 1.08, 0.98);
+    head.position.set(0, 1.72, 0.04);
     head.castShadow = true;
-    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.025, 5, 5), this.eyeMat);
-    eyeL.position.set(-0.07, 1.71, 0.2);
-    const eyeR = eyeL.clone();
-    eyeR.position.x = 0.07;
-    g.add(head, eyeL, eyeR);
 
-    // Limbs
-    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.78, 0.16), mat);
-    legL.position.set(-0.14, 0.4, 0);
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), this.hairMat);
+    hair.position.set(0, 1.75, 0.0);
+
+    for (const sx of [-0.058, 0.058]) {
+      const sock = new THREE.Mesh(new THREE.SphereGeometry(0.036, 7, 7), this.socketMat);
+      sock.position.set(sx, 1.73, 0.185);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.015, 6, 6), this.eyeMat);
+      eye.position.set(sx, 1.73, 0.212);
+      g.add(sock, eye);
+    }
+
+    // Smooth capsule legs
+    const legL = new THREE.Mesh(new THREE.CapsuleGeometry(0.082, 0.56, 6, 10), mat);
+    legL.position.set(-0.13, 0.42, 0);
+    legL.castShadow = true;
     const legR = legL.clone();
-    legR.position.x = 0.14;
+    legR.position.x = 0.13;
 
+    // Articulated rounded arms
     const armL = new THREE.Group();
-    armL.position.set(-0.31, 1.44, 0);
-    const armLMesh = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.68, 0.13), mat);
-    armLMesh.position.set(0, -0.32, 0);
+    armL.position.set(-0.29, 1.44, 0);
+    const armLMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.54, 6, 10), mat);
+    armLMesh.position.set(0, -0.29, 0);
+    armLMesh.castShadow = true;
     armL.add(armLMesh);
 
     const armR = new THREE.Group();
-    armR.position.set(0.31, 1.44, 0);
-    const armRMesh = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.68, 0.13), mat);
-    armRMesh.position.set(0, -0.32, 0);
+    armR.position.set(0.29, 1.44, 0);
+    const armRMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.54, 6, 10), mat);
+    armRMesh.position.set(0, -0.29, 0);
+    armRMesh.castShadow = true;
     armR.add(armRMesh);
 
-    // Weapon club on warrior/brute
     if (kind !== 'scout') {
-      const club = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.055, 0.72, 6), this.clubMat);
-      club.position.set(0, -0.62, 0.2);
+      const club = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.055, 0.78, 8), this.clubMat);
+      club.position.set(0, -0.58, 0.24);
       club.rotation.x = Math.PI * 0.42;
       armR.add(club);
     }
 
-    // Extra creepy mutant arm on Cave Brute
     if (isBrute) {
-      const extraArm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.56, 0.12), mat);
+      const extraArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.48, 6, 10), mat);
       extraArm.position.set(-0.28, 1.15, 0.18);
-      extraArm.rotation.x = -0.7;
+      extraArm.rotation.x = -0.78;
       g.add(extraArm);
+      chest.rotation.x = 0.18;
+      head.position.z = 0.1;
     }
 
-    g.add(legL, legR, armL, armR);
+    g.add(chest, waist, loincloth, collar, neck, head, hair, legL, legR, armL, armR);
     g.scale.setScalar(scale);
 
     return { group: g, legL, legR, armL, armR };
@@ -93,24 +121,13 @@ export class CannibalAI {
 
     this.enemies.push({
       id: `can_${Date.now()}_${Math.random()}`,
-      kind,
-      isCave,
-      x, y, z,
-      yaw: 0,
+      kind, isCave, x, y, z, yaw: 0,
       hp: kind === 'brute' ? 140 : kind === 'warrior' ? 78 : 52,
       maxHp: kind === 'brute' ? 140 : kind === 'warrior' ? 78 : 52,
-      state: 'patrol', // patrol | stalk | chase | windup | retreat | dead
-      stateTimer: 3 + Math.random() * 4,
-      attackCooldown: 1.0,
-      windupTimer: 0,
-      burnTimer: 0,
-      burnTick: 0,
-      dead: false,
-      looted: false,
-      deathTimer: 0,
-      walkPhase: Math.random() * 6,
-      targetX: x,
-      targetZ: z,
+      state: 'patrol', stateTimer: 3 + Math.random() * 4,
+      attackCooldown: 1.0, windupTimer: 0, burnTimer: 0, burnTick: 0,
+      dead: false, looted: false, deathTimer: 0,
+      walkPhase: Math.random() * 6, targetX: x, targetZ: z,
       ...parts
     });
   }
@@ -169,7 +186,6 @@ export class CannibalAI {
   }
 
   update(dt, player, sky, buildings, particles, audio, onHitPlayer) {
-    // Periodic surface patrols (respecting Day 1 grace period)
     if (!player.isCave) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
@@ -192,17 +208,12 @@ export class CannibalAI {
         }
         continue;
       }
-
-      // Skip inactive zone enemies for FPS
       if (e.isCave !== player.isCave) continue;
 
-      // Burning damage over time
       if (e.burnTimer > 0) {
         e.burnTimer -= dt;
         e.burnTick -= dt;
-        if (Math.random() < 0.45 && particles) {
-          particles.burstFlame(new THREE.Vector3(e.x, e.y + 1.0, e.z), 0.9);
-        }
+        if (Math.random() < 0.45 && particles) particles.burstFlame(new THREE.Vector3(e.x, e.y + 1.0, e.z), 0.9);
         if (e.burnTick <= 0) {
           e.burnTick = 0.65;
           this.damageEnemy(e, 10, false, particles, null);
@@ -225,9 +236,7 @@ export class CannibalAI {
       e.stateTimer -= dt;
       if (e.attackCooldown > 0) e.attackCooldown -= dt;
 
-      let speed = 0;
-      let moveX = 0;
-      let moveZ = 0;
+      let speed = 0, moveX = 0, moveZ = 0;
 
       if (e.state === 'patrol') {
         if (dist < detectRange) {
@@ -240,31 +249,17 @@ export class CannibalAI {
             e.targetZ = e.z + (Math.random() - 0.5) * 18;
             e.stateTimer = 4 + Math.random() * 4;
           }
-          const tdx = e.targetX - e.x;
-          const tdz = e.targetZ - e.z;
+          const tdx = e.targetX - e.x, tdz = e.targetZ - e.z;
           const td = Math.hypot(tdx, tdz) || 1;
-          moveX = tdx / td;
-          moveZ = tdz / td;
-          speed = 2.1;
+          moveX = tdx / td; moveZ = tdz / td; speed = 2.1;
         }
       } else if (e.state === 'stalk') {
-        // Creeps at edge of view and stares
-        if (dist < 10) {
-          e.state = 'chase';
-          e.stateTimer = 9;
-        } else if (e.stateTimer <= 0) {
-          e.state = Math.random() < 0.55 ? 'chase' : 'retreat';
-          e.stateTimer = 6;
-        }
+        if (dist < 10) { e.state = 'chase'; e.stateTimer = 9; }
+        else if (e.stateTimer <= 0) { e.state = Math.random() < 0.55 ? 'chase' : 'retreat'; e.stateTimer = 6; }
         e.yaw = Math.atan2(dx, dz);
       } else if (e.state === 'retreat') {
-        moveX = -dx / (dist || 1);
-        moveZ = -dz / (dist || 1);
-        speed = 4.5;
-        if (dist > 34 || e.stateTimer <= 0) {
-          e.state = 'patrol';
-          e.stateTimer = 5;
-        }
+        moveX = -dx / (dist || 1); moveZ = -dz / (dist || 1); speed = 4.5;
+        if (dist > 34 || e.stateTimer <= 0) { e.state = 'patrol'; e.stateTimer = 5; }
       } else if (e.state === 'windup') {
         e.yaw = Math.atan2(dx, dz);
         e.windupTimer -= dt;
@@ -279,18 +274,14 @@ export class CannibalAI {
           e.state = 'chase';
         }
       } else if (e.state === 'chase') {
-        if (dist > 38 && !e.isCave) {
-          e.state = 'patrol';
-        } else if (dist < (e.kind === 'brute' ? 2.4 : 1.95) && e.attackCooldown <= 0) {
+        if (dist > 38 && !e.isCave) e.state = 'patrol';
+        else if (dist < (e.kind === 'brute' ? 2.4 : 1.95) && e.attackCooldown <= 0) {
           e.state = 'windup';
           e.windupTimer = 0.48;
         } else {
-          // Slight circling strafe when close
-          const nx = dx / (dist || 1);
-          const nz = dz / (dist || 1);
+          const nx = dx / (dist || 1), nz = dz / (dist || 1);
           const strafe = dist < 5 ? 0.35 : 0;
-          moveX = nx - nz * strafe;
-          moveZ = nz + nx * strafe;
+          moveX = nx - nz * strafe; moveZ = nz + nx * strafe;
           speed = e.burnTimer > 0 ? 4.8 : (e.kind === 'brute' ? 3.55 : 4.25);
         }
       }
@@ -300,11 +291,7 @@ export class CannibalAI {
         const nx = e.x + (moveX / len) * speed * dt;
         const nz = e.z + (moveZ / len) * speed * dt;
         const ny = e.isCave ? this.terrain.getCaveHeightAt(nx, nz) : this.terrain.getHeightAt(nx, nz);
-        if (e.isCave || ny > 1.2) {
-          e.x = nx;
-          e.z = nz;
-          e.y = ny;
-        }
+        if (e.isCave || ny > 1.2) { e.x = nx; e.z = nz; e.y = ny; }
         e.yaw = Math.atan2(moveX, moveZ);
         e.walkPhase += dt * speed * 2.2;
         e.legL.rotation.x = Math.sin(e.walkPhase) * 0.55;
@@ -313,11 +300,7 @@ export class CannibalAI {
         if (e.state !== 'windup') e.armR.rotation.x = Math.sin(e.walkPhase) * 0.45;
       }
 
-      // Defensive walls block cannibals
-      if (!e.isCave) {
-        buildings.resolveCollisions(e, 0.55);
-      }
-
+      if (!e.isCave) buildings.resolveCollisions(e, 0.55);
       e.group.position.set(e.x, e.y, e.z);
       e.group.rotation.y = e.yaw;
     }

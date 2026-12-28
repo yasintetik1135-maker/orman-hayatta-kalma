@@ -13,8 +13,17 @@
   <div id="vignette-damage" aria-hidden="true"></div>
   <div id="cave-fade" aria-hidden="true"></div>
 
+  <!-- Loading Overlay -->
+  <div id="loading-overlay" aria-live="polite">
+    <div class="load-box">
+      <h2>ORMAN</h2>
+      <p id="load-status">Gerçekçi PBR dokular hazırlanıyor...</p>
+      <div class="load-track"><div id="load-bar"></div></div>
+    </div>
+  </div>
+
   <!-- Title Screen Overlay (Live 3D Scene Behind) -->
-  <section id="title-screen" aria-label="Ana Menü">
+  <section id="title-screen" aria-label="Ana Menü" hidden>
     <div class="title-brand">
       <h1>ORMAN</h1>
       <p>3D HAYATTA KALMA</p>

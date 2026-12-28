@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
   <title>ORMAN: Hayatta Kalma</title>
-  <script type="module" crossorigin src="./assets/index-dLPJY8aX.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-BTTB9Wb3.css">
+  <script type="module" crossorigin src="./assets/index-DWz2C8Fv.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-C6uoQed7.css">
 </head>
 <body>
   <canvas id="game-canvas" role="img" aria-label="3D Orman Hayatta Kalma Dünyası"></canvas>
@@ -14,8 +14,17 @@
   <div id="vignette-damage" aria-hidden="true"></div>
   <div id="cave-fade" aria-hidden="true"></div>
 
+  <!-- Loading Overlay -->
+  <div id="loading-overlay" aria-live="polite">
+    <div class="load-box">
+      <h2>ORMAN</h2>
+      <p id="load-status">Gerçekçi PBR dokular hazırlanıyor...</p>
+      <div class="load-track"><div id="load-bar"></div></div>
+    </div>
+  </div>
+
   <!-- Title Screen Overlay (Live 3D Scene Behind) -->
-  <section id="title-screen" aria-label="Ana Menü">
+  <section id="title-screen" aria-label="Ana Menü" hidden>
     <div class="title-brand">
       <h1>ORMAN</h1>
       <p>3D HAYATTA KALMA</p>

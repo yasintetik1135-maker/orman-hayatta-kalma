@@ -37,7 +37,7 @@ function smoothstep(edge0, edge1, x) {
 }
 
 export const WORLD_SIZE = 180;
-export const SEGMENTS = 128;
+export const SEGMENTS = 144;
 export const HALF_WORLD = WORLD_SIZE / 2;
 export const POND_CENTER = { x: -32, z: 22, radius: 11.5, waterY: 2.6 };
 export const CRASH_CENTER = { x: -4, z: -6 };
@@ -45,50 +45,41 @@ export const CAVE_ENTRANCE = { x: 18, z: -50 };
 export const CAVE_ORIGIN = { x: 300, y: 0, z: 0 };
 
 export class Terrain {
-  constructor(scene, textures) {
+  constructor(scene, textures, assets = null) {
     this.scene = scene;
     this.size = WORLD_SIZE;
     this.segments = SEGMENTS;
     this.heights = new Float32Array((SEGMENTS + 1) * (SEGMENTS + 1));
 
-    this._generateMesh(textures);
+    this._generateMesh(textures, assets);
   }
 
   _computeRawHeight(x, z) {
-    // Distance from island center (slightly elongated E-W)
     const nx = x / 74;
     const nz = z / 68;
     const radial = Math.sqrt(nx * nx + nz * nz);
-
-    // Organic coastline wobble
     const coastNoise = (fbm(x * 0.025 + 11.3, z * 0.025 - 4.7, 3) - 0.5) * 0.28;
     const islandMask = 1 - smoothstep(0.68, 1.04, radial + coastNoise);
 
-    // Base rolling forest hills
     const rolling = fbm(x * 0.022 + 3.1, z * 0.022 + 7.4, 4) * 7.2;
     const detail = (fbm(x * 0.08, z * 0.08, 2) - 0.5) * 0.85;
     let h = -2.2 + islandMask * (4.6 + rolling + detail);
 
-    // Southern sandy beach slope down to ocean
     const southSlope = smoothstep(34, 62, z);
     h = THREE.MathUtils.lerp(h, Math.max(-1.6, h * 0.35 + 0.4), southSlope * 0.78);
 
-    // Northern rocky ridge & cave cliff
     const ridgeDist = Math.hypot((x - 12) * 0.75, z + 55);
     const ridge = (1 - smoothstep(6, 28, ridgeDist)) * 11.5;
     h += ridge * islandMask;
 
-    // Flatten a natural entry pad right in front of the cave entrance
     const cavePadDist = Math.hypot(x - CAVE_ENTRANCE.x, z - (CAVE_ENTRANCE.z + 5));
     const cavePad = 1 - smoothstep(4.5, 11, cavePadDist);
     h = THREE.MathUtils.lerp(h, 7.6, cavePad * 0.85);
 
-    // Central crash site gentle clearing
     const crashDist = Math.hypot(x - CRASH_CENTER.x, z - CRASH_CENTER.z);
     const crashFlat = 1 - smoothstep(8.5, 22, crashDist);
     h = THREE.MathUtils.lerp(h, 4.6, crashFlat * 0.92);
 
-    // Freshwater pond basin
     const pondDist = Math.hypot(x - POND_CENTER.x, z - POND_CENTER.z);
     if (pondDist < POND_CENTER.radius + 7) {
       const basin = 1 - smoothstep(POND_CENTER.radius - 4.5, POND_CENTER.radius + 6.5, pondDist);
@@ -98,13 +89,11 @@ export class Terrain {
     return h;
   }
 
-  _generateMesh(textures) {
+  _generateMesh(textures, assets) {
     const geom = new THREE.PlaneGeometry(this.size, this.size, this.segments, this.segments);
     geom.rotateX(-Math.PI / 2);
 
     const pos = geom.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
-
     for (let iz = 0; iz <= this.segments; iz++) {
       for (let ix = 0; ix <= this.segments; ix++) {
         const idx = iz * (this.segments + 1) + ix;
@@ -119,13 +108,13 @@ export class Terrain {
     geom.computeVertexNormals();
     const norm = geom.attributes.normal;
 
-    const cSand = new THREE.Color(0xbfa77e);
-    const cWetSand = new THREE.Color(0x7c6a51);
-    const cGrass = new THREE.Color(0x3b5930);
-    const cForestFloor = new THREE.Color(0x47452e);
-    const cDirt = new THREE.Color(0x5d4630);
-    const cRock = new THREE.Color(0x62655f);
-    const cMud = new THREE.Color(0x4b4432);
+    const colors = new Float32Array(pos.count * 3);
+    const splats = new Float32Array(pos.count * 4); // x=grass, y=forestFloor, z=sand, w=rock
+
+    const cWetSand = new THREE.Color(0x96856e);
+    const cDryTint = new THREE.Color(0xf2f0e6);
+    const cLush = new THREE.Color(0xc2cfa6);
+    const cSkid = new THREE.Color(0x8a755e);
     const tmp = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
@@ -137,38 +126,52 @@ export class Terrain {
 
       const pondDist = Math.hypot(x - POND_CENTER.x, z - POND_CENTER.z);
       const crashDist = Math.hypot(x - CRASH_CENTER.x, z - CRASH_CENTER.z);
-      const patch = fbm(x * 0.09 + 4.2, z * 0.09 - 1.9, 2);
+      const patch = fbm(x * 0.085 + 4.2, z * 0.085 - 1.9, 2);
 
-      if (y < 0.25) {
-        tmp.copy(cWetSand);
-      } else if (y < 1.65) {
-        tmp.copy(cWetSand).lerp(cSand, smoothstep(0.25, 1.3, y));
-      } else if (y < 2.7) {
-        tmp.copy(cSand).lerp(cGrass, smoothstep(1.65, 2.7, y));
+      let wGrass = 0;
+      let wForest = 0;
+      let wSand = 0;
+      let wRock = 0;
+
+      if (y < 2.2) {
+        wSand = 1.0 - smoothstep(1.3, 2.2, y);
+        wGrass = 1.0 - wSand;
       } else {
-        tmp.copy(cGrass).lerp(cForestFloor, patch * 0.72);
+        wForest = smoothstep(0.28, 0.72, patch);
+        wGrass = 1.0 - wForest;
       }
 
-      // Pond muddy rim
-      if (pondDist < POND_CENTER.radius + 3.8 && y < 3.4) {
-        const rim = 1 - smoothstep(POND_CENTER.radius - 1.5, POND_CENTER.radius + 3.6, pondDist);
-        tmp.lerp(cMud, rim * 0.85);
+      // Pond muddy shoreline blends forest floor
+      if (pondDist < POND_CENTER.radius + 4.0 && y < 3.5) {
+        const rim = 1 - smoothstep(POND_CENTER.radius - 1.0, POND_CENTER.radius + 3.8, pondDist);
+        wForest = Math.max(wForest, rim * 0.9);
       }
 
-      // Scorched/churned earth along plane crash skid
+      // Crash skid blends raw churned forest soil
       if (crashDist < 12) {
-        const skid = (1 - smoothstep(3, 12, crashDist)) * (0.45 + patch * 0.4);
-        tmp.lerp(cDirt, skid * 0.7);
+        const skid = (1 - smoothstep(3, 12, crashDist)) * (0.55 + patch * 0.45);
+        wForest = Math.max(wForest, skid * 0.85);
       }
 
-      // Rocky cliffs on steep slopes or high ridge
-      if (slope > 0.16 || y > 10.5) {
-        const rockMix = Math.max(
-          smoothstep(0.16, 0.34, slope),
-          smoothstep(10.5, 14.2, y) * 0.85
+      // Cliffs and northern ridge blend rock normal & diffuse
+      if (slope > 0.14 || y > 10.2) {
+        wRock = Math.max(
+          smoothstep(0.14, 0.30, slope),
+          smoothstep(10.2, 14.0, y) * 0.88
         );
-        tmp.lerp(cRock, rockMix);
       }
+
+      const sum = wGrass + wForest + wSand + wRock + 1e-5;
+      splats[i * 4] = wGrass / sum;
+      splats[i * 4 + 1] = wForest / sum;
+      splats[i * 4 + 2] = wSand / sum;
+      splats[i * 4 + 3] = wRock / sum;
+
+      // Subtle macro color tinting (wet sand near shoreline, richer forest shade)
+      tmp.copy(cDryTint);
+      if (y < 0.8) tmp.lerp(cWetSand, 1 - smoothstep(-0.2, 0.8, y));
+      else if (wGrass > 0.3) tmp.lerp(cLush, wGrass * 0.38);
+      if (crashDist < 10) tmp.lerp(cSkid, (1 - smoothstep(2.5, 10, crashDist)) * 0.45);
 
       colors[i * 3] = tmp.r;
       colors[i * 3 + 1] = tmp.g;
@@ -176,13 +179,102 @@ export class Terrain {
     }
 
     geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geom.setAttribute('splatWeights', new THREE.BufferAttribute(splats, 4));
 
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      map: textures.get('terrainDetail'),
-      roughness: 0.94,
-      metalness: 0.02
-    });
+    const hasPBR = assets?.tex?.grass_diff && assets?.tex?.forest_diff && assets?.tex?.sand_diff && assets?.tex?.rock_diff;
+
+    let mat;
+    if (hasPBR) {
+      const tGrassD = assets.tex.grass_diff;
+      const tForestD = assets.tex.forest_diff;
+      const tSandD = assets.tex.sand_diff;
+      const tRockD = assets.tex.rock_diff;
+      const tGrassN = assets.tex.grass_nor;
+      const tForestN = assets.tex.forest_nor;
+      const tSandN = assets.tex.sand_nor;
+      const tRockN = assets.tex.rock_nor;
+
+      mat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        map: tGrassD,
+        normalMap: tGrassN,
+        normalScale: new THREE.Vector2(1.25, 1.25),
+        roughness: 0.90,
+        metalness: 0.02
+      });
+
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uForestDiff = { value: tForestD };
+        shader.uniforms.uSandDiff = { value: tSandD };
+        shader.uniforms.uRockDiff = { value: tRockD };
+        shader.uniforms.uForestNor = { value: tForestN };
+        shader.uniforms.uSandNor = { value: tSandN };
+        shader.uniforms.uRockNor = { value: tRockN };
+
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            attribute vec4 splatWeights;
+            varying vec4 vSplat;
+            varying vec2 vWorldUv;`
+          )
+          .replace(
+            '#include <worldpos_vertex>',
+            `#include <worldpos_vertex>
+            vSplat = splatWeights;
+            vWorldUv = position.xz * 0.20;`
+          );
+
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            uniform sampler2D uForestDiff;
+            uniform sampler2D uSandDiff;
+            uniform sampler2D uRockDiff;
+            uniform sampler2D uForestNor;
+            uniform sampler2D uSandNor;
+            uniform sampler2D uRockNor;
+            varying vec4 vSplat;
+            varying vec2 vWorldUv;`
+          )
+          .replace(
+            '#include <map_fragment>',
+            `#ifdef USE_MAP
+              vec2 uvM = vWorldUv * 0.24;
+              vec3 cGrass = mix(texture2D(map, vWorldUv).rgb, texture2D(map, uvM).rgb, 0.28);
+              vec3 cForest = mix(texture2D(uForestDiff, vWorldUv * 0.95).rgb, texture2D(uForestDiff, uvM * 1.1).rgb, 0.25);
+              vec3 cSand = mix(texture2D(uSandDiff, vWorldUv * 1.15).rgb, texture2D(uSandDiff, uvM).rgb, 0.22);
+              vec3 cRock = mix(texture2D(uRockDiff, vWorldUv * 0.72).rgb, texture2D(uRockDiff, uvM * 0.85).rgb, 0.30);
+              vec4 w = vSplat;
+              vec3 blendCol = cGrass * w.x + cForest * w.y + cSand * w.z + cRock * w.w;
+              diffuseColor *= vec4(blendCol, 1.0);
+            #endif`
+          )
+          .replace(
+            '#include <normal_fragment_maps>',
+            `#ifdef USE_NORMALMAP_TANGENTSPACE
+              vec3 nGrass = texture2D(normalMap, vWorldUv).xyz * 2.0 - 1.0;
+              vec3 nForest = texture2D(uForestNor, vWorldUv * 0.95).xyz * 2.0 - 1.0;
+              vec3 nSand = texture2D(uSandNor, vWorldUv * 1.15).xyz * 2.0 - 1.0;
+              vec3 nRock = texture2D(uRockNor, vWorldUv * 0.72).xyz * 2.0 - 1.0;
+              vec4 wn = vSplat;
+              vec3 mapN = normalize(nGrass * wn.x + nForest * wn.y + nSand * wn.z + nRock * wn.w);
+              mapN.xy *= normalScale;
+              normal = normalize(tbn * mapN);
+            #endif`
+          );
+      };
+      mat.customProgramCacheKey = () => 'orman_terrain_splat_v2';
+    } else {
+      mat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        map: textures.get('terrainDetail'),
+        roughness: 0.94,
+        metalness: 0.02
+      });
+    }
 
     this.mesh = new THREE.Mesh(geom, mat);
     this.mesh.receiveShadow = true;
@@ -190,7 +282,6 @@ export class Terrain {
   }
 
   getHeightAt(x, z) {
-    // Check if player is inside the underground cave system
     if (x > 250) {
       return this.getCaveHeightAt(x, z);
     }
@@ -213,7 +304,7 @@ export class Terrain {
   getCaveHeightAt(x, z) {
     const lx = x - CAVE_ORIGIN.x;
     const lz = z - CAVE_ORIGIN.z;
-    return Math.sin(lx * 0.25) * 0.12 + Math.cos(lz * 0.22) * 0.12;
+    return Math.sin(lx * 0.25) * 0.14 + Math.cos(lz * 0.22) * 0.14;
   }
 
   getNormalYAt(x, z) {

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CRASH_CENTER } from './Terrain.js';
 
 export class CrashSite {
-  constructor(scene, terrain, textures, smashedIds = []) {
+  constructor(scene, terrain, textures, smashedIds = [], assets = null) {
     this.scene = scene;
     this.terrain = terrain;
     this.colliders = [];
@@ -15,50 +15,61 @@ export class CrashSite {
     this.group.position.set(CRASH_CENTER.x, baseY, CRASH_CENTER.z);
     this.scene.add(this.group);
 
-    this.metalMat = new THREE.MeshStandardMaterial({
-      map: textures.get('airplaneMetal'),
-      roughness: 0.45,
-      metalness: 0.55,
-      side: THREE.DoubleSide
-    });
+    if (assets?.tex?.metal_diff) {
+      this.metalMat = new THREE.MeshStandardMaterial({
+        map: assets.tex.metal_diff,
+        normalMap: assets.tex.metal_nor,
+        roughnessMap: assets.tex.metal_rough,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughness: 0.42,
+        metalness: 0.68,
+        side: THREE.DoubleSide
+      });
+    } else {
+      this.metalMat = new THREE.MeshStandardMaterial({
+        map: textures.get('airplaneMetal'),
+        roughness: 0.45,
+        metalness: 0.55,
+        side: THREE.DoubleSide
+      });
+    }
+
     this.darkMetal = new THREE.MeshStandardMaterial({
-      color: 0x2a2e33,
-      roughness: 0.65,
-      metalness: 0.6
+      color: 0x262a2f,
+      roughness: 0.55,
+      metalness: 0.72
     });
     this.seatMat = new THREE.MeshStandardMaterial({
-      color: 0x24466b,
-      roughness: 0.85,
-      metalness: 0.05
+      color: 0x234469,
+      roughness: 0.88,
+      metalness: 0.04
     });
     this.suitcaseMat = new THREE.MeshStandardMaterial({
       map: textures.get('suitcase'),
-      roughness: 0.6,
-      metalness: 0.15
+      roughness: 0.52,
+      metalness: 0.22
     });
 
-    this._buildFuselage(baseY);
-    this._buildSuitcases(textures);
+    this._buildFuselage();
+    this._buildSuitcases();
 
-    // Smoking engine plume emitter world position
     this.smokeOrigin = new THREE.Vector3(CRASH_CENTER.x + 6.4, baseY + 1.25, CRASH_CENTER.z - 2.4);
     this.smokeTimer = 0;
 
-    // Passenger manifest inside cabin
     this.manifestPos = new THREE.Vector3(CRASH_CENTER.x + 1.1, baseY + 0.9, CRASH_CENTER.z + 2.5);
     this.manifestMesh = new THREE.Mesh(
       new THREE.BoxGeometry(0.32, 0.04, 0.44),
-      new THREE.MeshStandardMaterial({ color: 0xe6dec8, roughness: 0.9 })
+      new THREE.MeshStandardMaterial({ color: 0xe6dec8, roughness: 0.85 })
     );
     this.manifestMesh.position.copy(this.manifestPos);
     this.manifestMesh.rotation.y = 0.5;
     this.scene.add(this.manifestMesh);
   }
 
-  _buildFuselage(baseY) {
+  _buildFuselage() {
     // Open-ended hollow airliner tube resting tilted in the clearing
     const hull = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.15, 2.05, 13.5, 20, 1, true, 0, Math.PI * 1.62),
+      new THREE.CylinderGeometry(2.15, 2.05, 13.5, 28, 1, true, 0, Math.PI * 1.62),
       this.metalMat
     );
     hull.rotation.x = Math.PI / 2;
@@ -68,21 +79,45 @@ export class CrashSite {
     hull.receiveShadow = true;
     this.group.add(hull);
 
+    // Structural exposed aluminum fuselage ribs recessed inside the curved shell
+    const ribMat = new THREE.MeshStandardMaterial({ color: 0x4c5258, roughness: 0.35, metalness: 0.82 });
+    for (const rz of [-4.2, -1.4, 1.4]) {
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(2.02, 0.055, 6, 22, Math.PI * 1.15), ribMat);
+      rib.position.set(0, 1.55, rz);
+      rib.rotation.z = -Math.PI * 0.075;
+      this.group.add(rib);
+    }
+
+    // Glowing red emergency exit sign inside broken fuselage (triggers subtle bloom!)
+    const exitSign = new THREE.Mesh(
+      new THREE.BoxGeometry(0.45, 0.16, 0.08),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.25, 0.2) })
+    );
+    exitSign.position.set(0, 3.2, 3.2);
+    this.group.add(exitSign);
+    this.exitLight = new THREE.PointLight(0xff2c22, 1.5, 8);
+    this.exitLight.position.set(0, 2.85, 3.2);
+    this.group.add(this.exitLight);
+
+    // Overhead luggage bins recessed inside cabin
+    for (const sx of [-1.25, 1.25]) {
+      const bin = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.32, 8.8), this.metalMat);
+      bin.position.set(sx, 2.65, -1.2);
+      this.group.add(bin);
+    }
+
     // Outer nose section resting slightly angled further ahead
     const noseGroup = new THREE.Group();
     noseGroup.position.set(-1.5, 1.35, -8.5);
     noseGroup.rotation.y = 0.35;
     noseGroup.rotation.z = -0.18;
-    const noseCone = new THREE.Mesh(
-      new THREE.ConeGeometry(1.9, 3.8, 16),
-      this.metalMat
-    );
+    const noseCone = new THREE.Mesh(new THREE.ConeGeometry(1.9, 3.9, 24), this.metalMat);
     noseCone.rotation.x = -Math.PI / 2;
     noseCone.castShadow = true;
     noseGroup.add(noseCone);
     const cockpitGlass = new THREE.Mesh(
-      new THREE.BoxGeometry(2.1, 0.55, 1.2),
-      new THREE.MeshStandardMaterial({ color: 0x182530, roughness: 0.15, metalness: 0.8 })
+      new THREE.BoxGeometry(2.15, 0.58, 1.25),
+      new THREE.MeshStandardMaterial({ color: 0x162836, roughness: 0.08, metalness: 0.92 })
     );
     cockpitGlass.position.set(0, 0.65, 0.65);
     noseGroup.add(cockpitGlass);
@@ -94,32 +129,46 @@ export class CrashSite {
     deck.receiveShadow = true;
     this.group.add(deck);
 
-    // Twin rows of airline seats
+    // Twin rows of contoured airline seats with headrests
+    const headCloth = new THREE.MeshStandardMaterial({ color: 0xc9c4ba, roughness: 0.9 });
     for (let rz = -4.8; rz <= 4.8; rz += 1.6) {
       for (const sx of [-1.05, 1.05]) {
-        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.42, 0.55), this.seatMat);
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.4, 0.58), this.seatMat);
         seat.position.set(sx, 0.78, rz);
-        const back = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.82, 0.14), this.seatMat);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.82, 0.14), this.seatMat);
         back.position.set(sx, 1.22, rz - 0.22);
-        this.group.add(seat, back);
+        const antimacassar = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.16), headCloth);
+        antimacassar.position.set(sx, 1.5, rz - 0.22);
+        this.group.add(seat, back, antimacassar);
       }
     }
 
-    // Detached right wing & tail stabilizer across clearing
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.28, 2.7), this.metalMat);
+    // Detached right wing & burning jet engine core (emissive orange catches bloom!)
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.26, 2.7), this.metalMat);
     wing.position.set(7.2, 0.45, -1.6);
     wing.rotation.set(0.08, -0.35, -0.09);
     wing.castShadow = true;
     wing.receiveShadow = true;
     this.group.add(wing);
 
-    const engine = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.72, 2.4, 14), this.darkMetal);
+    const engineGroup = new THREE.Group();
+    engineGroup.position.set(6.4, 0.65, -2.4);
+    engineGroup.rotation.z = -0.32;
+    const engine = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.74, 2.5, 20), this.darkMetal);
     engine.rotation.x = Math.PI / 2;
-    engine.position.set(6.4, 0.65, -2.4);
-    engine.rotation.z = -0.32;
     engine.castShadow = true;
-    this.group.add(engine);
+    const engineGlow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.55, 16),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.75, 0.18) })
+    );
+    engineGlow.position.set(0, 0, 1.26);
+    engineGroup.add(engine, engineGlow);
+    this.engineLight = new THREE.PointLight(0xff6b22, 2.6, 9);
+    this.engineLight.position.set(0, 0.2, 1.5);
+    engineGroup.add(this.engineLight);
+    this.group.add(engineGroup);
 
+    // Detached tail stabilizer with flush airline stripe
     const tailGroup = new THREE.Group();
     tailGroup.position.set(-7.5, 1.5, 7.6);
     tailGroup.rotation.set(0.18, 0.55, 0.25);
@@ -127,13 +176,12 @@ export class CrashSite {
     tail.castShadow = true;
     const tailStripe = new THREE.Mesh(
       new THREE.BoxGeometry(0.35, 0.72, 2.92),
-      new THREE.MeshStandardMaterial({ color: 0xa12620, roughness: 0.48 })
+      new THREE.MeshStandardMaterial({ color: 0xa12620, roughness: 0.45, metalness: 0.35 })
     );
     tailStripe.position.set(0, 0.55, 0);
     tailGroup.add(tail, tailStripe);
     this.group.add(tailGroup);
 
-    // Side hull collision circles (walkable down the open center aisle)
     for (let rz = -5.5; rz <= 5.5; rz += 2.2) {
       this.colliders.push({ x: CRASH_CENTER.x - 1.9, z: CRASH_CENTER.z + rz, r: 0.65 });
       this.colliders.push({ x: CRASH_CENTER.x + 1.9, z: CRASH_CENTER.z + rz, r: 0.65 });
@@ -149,6 +197,7 @@ export class CrashSite {
       [-6.8, -5.1], [0.8, 9.6], [-2.5, 10.4], [4.1, 11.1]
     ];
     const palette = [0x6e7e8f, 0x9b5a4d, 0x4c7c71, 0x807c64, 0x9e3f3f, 0x576b91];
+    const latchMat = new THREE.MeshStandardMaterial({ color: 0xc2c8ce, metalness: 0.9, roughness: 0.25 });
 
     offsets.forEach(([ox, oz], idx) => {
       const id = `sc_${idx}`;
@@ -173,12 +222,13 @@ export class CrashSite {
       lid.castShadow = true;
       g.add(lid);
 
-      const handle = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.04, 0.06),
-        this.darkMetal
-      );
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.06), this.darkMetal);
       handle.position.set(0, 0.12, 0.28);
-      g.add(handle);
+      const latchL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.04), latchMat);
+      latchL.position.set(-0.22, 0.12, 0.28);
+      const latchR = latchL.clone();
+      latchR.position.x = 0.22;
+      g.add(handle, latchL, latchR);
 
       const smashed = this.smashedIds.has(id);
       if (smashed) {
@@ -187,15 +237,7 @@ export class CrashSite {
       }
 
       this.scene.add(g);
-      this.suitcases.push({
-        id,
-        x: wx,
-        y: wy + 0.25,
-        z: wz,
-        group: g,
-        lid,
-        smashed
-      });
+      this.suitcases.push({ id, x: wx, y: wy + 0.25, z: wz, group: g, lid, smashed });
     });
   }
 
@@ -235,7 +277,14 @@ export class CrashSite {
     this.smokeTimer -= dt;
     if (this.smokeTimer <= 0 && particles) {
       particles.burstSmoke(this.smokeOrigin, true);
+      if (Math.random() < 0.45) particles.burstFlame(this.smokeOrigin, 0.65);
       this.smokeTimer = 0.22;
+    }
+    if (this.exitLight) {
+      this.exitLight.intensity = 1.2 + Math.sin(performance.now() * 0.008) * 0.45;
+    }
+    if (this.engineLight) {
+      this.engineLight.intensity = 2.1 + Math.random() * 0.9;
     }
   }
 }

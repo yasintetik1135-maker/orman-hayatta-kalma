@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CRASH_CENTER, POND_CENTER, CAVE_ENTRANCE, CAVE_ORIGIN } from './Terrain.js';
 
 function mulberry32(seed) {
@@ -12,69 +13,341 @@ function mulberry32(seed) {
   };
 }
 
+function normForMerge(geo) {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  if (!g.attributes.normal) g.computeVertexNormals();
+  if (!g.attributes.uv) {
+    const cnt = g.attributes.position.count;
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
+  }
+  return g;
+}
+
+function buildOrganicCard(w, h, droop = 0.28, baseAO = 0.42, tipAO = 1.0) {
+  const g = new THREE.PlaneGeometry(w, h, 2, 3);
+  // Shift origin so card stem starts at (0,0,0) and extends outward along +Z
+  g.rotateX(-Math.PI / 2);
+  g.translate(0, 0, h * 0.5);
+  const pos = g.attributes.position;
+  const col = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const t = Math.max(0, Math.min(1, z / h));
+    // Natural downward arch + subtle cross cup
+    const y = -t * t * droop * h + Math.abs(x) * 0.08;
+    pos.setY(i, y);
+    const shade = baseAO + (tipAO - baseAO) * Math.sqrt(t);
+    col[i * 3] = shade;
+    col[i * 3 + 1] = shade;
+    col[i * 3 + 2] = shade;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+function buildPineGeometries() {
+  const rnd = mulberry32(9001);
+  const trunkParts = [];
+  const foliageParts = [];
+
+  // Slightly curved tapered Douglas Fir main trunk (12.2m tall)
+  const main = new THREE.CylinderGeometry(0.09, 0.44, 12.2, 8, 5);
+  main.translate(0, 6.1, 0);
+  const mp = main.attributes.position;
+  for (let i = 0; i < mp.count; i++) {
+    const y = mp.getY(i);
+    const t = y / 12.2;
+    mp.setX(i, mp.getX(i) + Math.sin(t * 2.2) * 0.14);
+    mp.setZ(i, mp.getZ(i) + Math.cos(t * 1.9) * 0.1);
+  }
+  main.computeVertexNormals();
+  trunkParts.push(normForMerge(main));
+
+  // Root buttresses flared into soil
+  for (let r = 0; r < 4; r++) {
+    const a = (r / 4) * Math.PI * 2 + 0.35;
+    const butt = new THREE.CylinderGeometry(0.08, 0.22, 1.5, 5);
+    butt.translate(0, 0.55, 0);
+    butt.rotateZ(0.42);
+    butt.rotateY(a);
+    trunkParts.push(normForMerge(butt));
+  }
+
+  // Tiered whorls of real woody branches + drooping botanical bough cards
+  const tiers = [
+    { y: 2.6, r: 0.12, count: 5, len: 2.55, cw: 2.6, ch: 3.1, droop: 0.22 },
+    { y: 4.1, r: 0.11, count: 5, len: 2.35, cw: 2.5, ch: 2.95, droop: 0.20 },
+    { y: 5.5, r: 0.10, count: 5, len: 2.15, cw: 2.35, ch: 2.75, droop: 0.18 },
+    { y: 6.9, r: 0.09, count: 4, len: 1.90, cw: 2.15, ch: 2.5, droop: 0.16 },
+    { y: 8.3, r: 0.08, count: 4, len: 1.58, cw: 1.85, ch: 2.15, droop: 0.14 },
+    { y: 9.6, r: 0.06, count: 4, len: 1.25, cw: 1.55, ch: 1.8, droop: 0.12 },
+    { y: 10.9, r: 0.05, count: 3, len: 0.85, cw: 1.15, ch: 1.35, droop: 0.08 }
+  ];
+
+  const m4 = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+
+  for (const tier of tiers) {
+    for (let i = 0; i < tier.count; i++) {
+      const ang = (i / tier.count) * Math.PI * 2 + tier.y * 0.72 + (rnd() - 0.5) * 0.28;
+      const sx = Math.sin(tier.y / 12.2 * 2.2) * 0.14;
+      const sz = Math.cos(tier.y / 12.2 * 1.9) * 0.1;
+
+      // Woody branch limb
+      const limb = new THREE.CylinderGeometry(0.025, 0.075, tier.len, 5);
+      limb.translate(0, tier.len * 0.5, 0);
+      limb.rotateX(Math.PI * 0.5 + 0.18);
+      limb.rotateY(ang);
+      limb.translate(sx, tier.y, sz);
+      trunkParts.push(normForMerge(limb));
+
+      // Main drooping bough card
+      const card = buildOrganicCard(tier.cw, tier.ch, tier.droop, 0.44, 1.0);
+      e.set(0.18 + (rnd() - 0.5) * 0.16, ang, (rnd() - 0.5) * 0.24, 'YXZ');
+      q.setFromEuler(e);
+      m4.compose(new THREE.Vector3(sx, tier.y + 0.06, sz), q, new THREE.Vector3(1, 1, 1));
+      card.applyMatrix4(m4);
+      foliageParts.push(normForMerge(card));
+
+      // Tilted cross-card so boughs have lush 3D volume from every angle
+      const cross = buildOrganicCard(tier.cw * 0.72, tier.ch * 0.88, tier.droop * 0.7, 0.46, 0.98);
+      e.set(-0.22, ang, Math.PI * 0.36 * (i % 2 === 0 ? 1 : -1), 'YXZ');
+      q.setFromEuler(e);
+      m4.compose(new THREE.Vector3(sx, tier.y + 0.02, sz), q, new THREE.Vector3(1, 1, 1));
+      cross.applyMatrix4(m4);
+      foliageParts.push(normForMerge(cross));
+    }
+  }
+
+  // Crown spire tufts pointing up
+  for (let i = 0; i < 3; i++) {
+    const topCard = buildOrganicCard(1.1, 1.5, 0.05, 0.6, 1.0);
+    e.set(-1.18, (i / 3) * Math.PI * 2, 0, 'YXZ');
+    q.setFromEuler(e);
+    m4.compose(new THREE.Vector3(0.08, 11.4, -0.04), q, new THREE.Vector3(1, 1, 1));
+    topCard.applyMatrix4(m4);
+    foliageParts.push(normForMerge(topCard));
+  }
+
+  return {
+    trunkGeo: mergeGeometries(trunkParts, false),
+    foliageGeo: mergeGeometries(foliageParts, false)
+  };
+}
+
+function buildBirchGeometries() {
+  const rnd = mulberry32(9002);
+  const trunkParts = [];
+  const foliageParts = [];
+
+  const main = new THREE.CylinderGeometry(0.08, 0.28, 9.5, 8, 5);
+  main.translate(0, 4.75, 0);
+  const mp = main.attributes.position;
+  for (let i = 0; i < mp.count; i++) {
+    const t = mp.getY(i) / 9.5;
+    mp.setX(i, mp.getX(i) + Math.sin(t * 3.1) * 0.22);
+    mp.setZ(i, mp.getZ(i) + Math.cos(t * 2.5) * 0.14);
+  }
+  main.computeVertexNormals();
+  trunkParts.push(normForMerge(main));
+
+  const m4 = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+
+  for (let b = 0; b < 6; b++) {
+    const by = 4.6 + b * 0.72;
+    const ang = b * 1.18 + rnd() * 0.4;
+    const len = 2.0 + rnd() * 1.1;
+    const bx = Math.sin(by / 9.5 * 3.1) * 0.22;
+    const bz = Math.cos(by / 9.5 * 2.5) * 0.14;
+
+    const limb = new THREE.CylinderGeometry(0.025, 0.065, len, 5);
+    limb.translate(0, len * 0.5, 0);
+    limb.rotateX(0.68);
+    limb.rotateY(ang);
+    limb.translate(bx, by, bz);
+    trunkParts.push(normForMerge(limb));
+
+    for (let c = 0; c < 3; c++) {
+      const card = buildOrganicCard(2.35, 2.35, 0.14, 0.55, 1.0);
+      e.set(-0.35 + (rnd() - 0.5) * 0.6, ang + (c - 1) * 0.9, (rnd() - 0.5) * 0.8, 'YXZ');
+      q.setFromEuler(e);
+      const dist = len * (0.45 + c * 0.22);
+      m4.compose(
+        new THREE.Vector3(bx + Math.sin(ang) * dist * 0.62, by + 0.55 + c * 0.45, bz + Math.cos(ang) * dist * 0.62),
+        q,
+        new THREE.Vector3(1, 1, 1)
+      );
+      card.applyMatrix4(m4);
+      foliageParts.push(normForMerge(card));
+    }
+  }
+
+  return {
+    trunkGeo: mergeGeometries(trunkParts, false),
+    foliageGeo: mergeGeometries(foliageParts, false)
+  };
+}
+
+function buildCrossedGrassGeo() {
+  const parts = [];
+  for (let i = 0; i < 3; i++) {
+    const p = new THREE.PlaneGeometry(0.88, 0.68, 1, 2);
+    p.translate(0, 0.32, 0);
+    p.rotateY((i / 3) * Math.PI);
+    const pos = p.attributes.position;
+    const col = new Float32Array(pos.count * 3);
+    for (let v = 0; v < pos.count; v++) {
+      const t = Math.max(0, pos.getY(v) / 0.68);
+      const s = 0.52 + 0.48 * t;
+      col[v * 3] = s * 0.9;
+      col[v * 3 + 1] = s;
+      col[v * 3 + 2] = s * 0.84;
+    }
+    p.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    p.computeVertexNormals();
+    parts.push(normForMerge(p));
+  }
+  return mergeGeometries(parts, false);
+}
+
+function applyWindSway(material, amp = 0.12, freq = 1.4, cacheKey = 'wind') {
+  const uniforms = { uWindTime: { value: 0 } };
+  material.userData.windUniforms = uniforms;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = uniforms.uWindTime;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nuniform float uWindTime;`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float hMask = clamp((transformed.y - 0.15) * 0.18, 0.0, 1.0);
+        float ph = position.x * 0.7 + position.z * 0.6;
+        #ifdef USE_INSTANCING
+          ph += instanceMatrix[3].x * 0.25 + instanceMatrix[3].z * 0.21;
+        #endif
+        transformed.x += sin(uWindTime * ${freq.toFixed(2)} + ph) * ${amp.toFixed(3)} * hMask;
+        transformed.z += cos(uWindTime * ${(freq * 0.85).toFixed(2)} + ph * 1.1) * ${(amp * 0.6).toFixed(3)} * hMask;`
+      );
+  };
+  material.customProgramCacheKey = () => cacheKey;
+  return uniforms;
+}
+
 export class ForestSystem {
-  constructor(scene, terrain, textures, grassCount = 420, savedData = {}) {
+  constructor(scene, terrain, textures, grassCount = 460, savedData = {}, assets = null, fernCount = 190) {
     this.scene = scene;
     this.terrain = terrain;
     this.textures = textures;
+    this.assets = assets;
     this.rnd = mulberry32(424242);
 
     this.choppedTreeIds = new Set(savedData.choppedTrees || []);
     this.collectedCaveItems = new Set(savedData.cavePickups || []);
 
-    this.trees = []; // { id, type, instIdx, x, y, z, scale, rotY, radius, hp, maxHp, chopped, activeMesh }
+    this.trees = [];
     this.fallingTrees = [];
-    this.droppedLogs = []; // { mesh, x, y, z, id }
+    this.droppedLogs = [];
     this.bushes = [];
     this.boulders = [];
-    this.groundItems = []; // { id, itemId, qty, x, y, z, mesh, collected }
-    this.herbs = [];
+    this.groundItems = [];
     this.cavePickups = [];
     this.caveColliders = [];
+    this.windUniforms = [];
 
     this.treeSpatial = new Map();
     this.dummy = new THREE.Object3D();
 
-    this.barkMat = new THREE.MeshStandardMaterial({
-      map: textures.get('bark'),
-      color: 0xd0bca5,
-      bumpMap: textures.get('barkBump'),
-      bumpScale: 0.08,
-      roughness: 0.9
-    });
+    // Real Poly Haven PBR Bark Material
+    if (assets?.tex?.bark_diff) {
+      this.barkMat = new THREE.MeshStandardMaterial({
+        map: assets.cloneTex('bark_diff', 1, 3),
+        normalMap: assets.cloneTex('bark_nor', 1, 3),
+        roughnessMap: assets.cloneTex('bark_rough', 1, 3),
+        normalScale: new THREE.Vector2(1.25, 1.25),
+        roughness: 0.92,
+        metalness: 0.02
+      });
+    } else {
+      this.barkMat = new THREE.MeshStandardMaterial({
+        map: textures.get('bark'),
+        bumpMap: textures.get('barkBump'),
+        bumpScale: 0.08,
+        roughness: 0.9
+      });
+    }
+
     this.birchMat = new THREE.MeshStandardMaterial({
       map: textures.get('birchBark'),
-      roughness: 0.85
-    });
-    this.pineLeafMat = new THREE.MeshStandardMaterial({
-      map: textures.get('pineNeedles'),
-      color: 0xb6dba6,
-      roughness: 0.86
-    });
-    this.birchLeafMat = new THREE.MeshStandardMaterial({
-      map: textures.get('leaf'),
-      color: 0xd4eaac,
+      bumpMap: textures.get('barkBump'),
+      bumpScale: 0.05,
       roughness: 0.84
     });
-    this.logSideMat = new THREE.MeshStandardMaterial({
-      map: textures.get('bark'),
-      roughness: 0.9
+
+    // Alpha-keyed botanical Pine & Birch foliage materials with normal maps & wind sway!
+    this.pineLeafMat = new THREE.MeshStandardMaterial({
+      map: assets?.tex?.pine_bough || textures.get('pineNeedles'),
+      normalMap: assets?.tex?.pine_bough_nor || null,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      color: 0x7b9670,
+      vertexColors: !!assets?.tex?.pine_bough,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+      roughness: 0.86,
+      metalness: 0.0
     });
+    if (assets?.tex?.pine_bough) {
+      this.windUniforms.push(applyWindSway(this.pineLeafMat, 0.14, 1.3, 'pine_wind_v2'));
+    }
+
+    this.birchLeafMat = new THREE.MeshStandardMaterial({
+      map: assets?.tex?.birch_branch || textures.get('leaf'),
+      normalMap: assets?.tex?.birch_branch_nor || null,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      color: 0x9cb384,
+      vertexColors: !!assets?.tex?.birch_branch,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+      roughness: 0.84,
+      metalness: 0.0
+    });
+    if (assets?.tex?.birch_branch) {
+      this.windUniforms.push(applyWindSway(this.birchLeafMat, 0.18, 1.55, 'birch_wind_v2'));
+    }
+
+    this.logSideMat = this.barkMat;
     this.logEndMat = new THREE.MeshStandardMaterial({
       map: textures.get('logEnd'),
-      roughness: 0.82
+      roughness: 0.84
     });
-    this.rockMat = new THREE.MeshStandardMaterial({
-      map: textures.get('rock'),
-      bumpMap: textures.get('rockBump'),
-      bumpScale: 0.14,
-      roughness: 0.92
-    });
+
+    // Real Poly Haven PBR Mossy Cliff Rock Material
+    if (assets?.tex?.rock_diff) {
+      this.rockMat = new THREE.MeshStandardMaterial({
+        map: assets.tex.rock_diff,
+        normalMap: assets.tex.rock_nor,
+        roughnessMap: assets.tex.rock_rough,
+        normalScale: new THREE.Vector2(1.3, 1.3),
+        roughness: 0.88,
+        metalness: 0.04
+      });
+    } else {
+      this.rockMat = new THREE.MeshStandardMaterial({
+        map: textures.get('rock'),
+        bumpMap: textures.get('rockBump'),
+        bumpScale: 0.14,
+        roughness: 0.92
+      });
+    }
 
     this._buildForest();
     this._buildBushesAndHerbs();
     this._buildBouldersAndPickups();
-    this._buildGrass(grassCount);
+    this._buildFernsAndGrass(fernCount, grassCount);
     this._buildCaveEntrance();
     this._buildCaveInterior();
   }
@@ -89,7 +362,7 @@ export class ForestSystem {
     this.treeSpatial.get(k).push(t);
   }
 
-  _isValidForestPos(x, z, minClear = 15.5) {
+  _isValidForestPos(x, z, minClear = 15.0) {
     const y = this.terrain.getHeightAt(x, z);
     if (y < 2.25 || y > 13.5) return false;
     if (this.terrain.getNormalYAt(x, z) < 0.86) return false;
@@ -101,8 +374,8 @@ export class ForestSystem {
   }
 
   _buildForest() {
-    const pineTarget = 250;
-    const birchTarget = 85;
+    const pineTarget = 220;
+    const birchTarget = 75;
     const pineTransforms = [];
     const birchTransforms = [];
 
@@ -115,13 +388,12 @@ export class ForestSystem {
       const z = Math.sin(angle) * dist;
       if (!this._isValidForestPos(x, z, 13.8)) continue;
 
-      // Minimum spacing between trees
       const k = this._gridKey(x, z);
       const bucket = this.treeSpatial.get(k);
       let crowded = false;
       if (bucket) {
         for (const ot of bucket) {
-          if (Math.hypot(x - ot.x, z - ot.z) < 3.4) { crowded = true; break; }
+          if (Math.hypot(x - ot.x, z - ot.z) < 3.6) { crowded = true; break; }
         }
       }
       if (crowded) continue;
@@ -151,77 +423,56 @@ export class ForestSystem {
       this.trees.push(entry);
       this._addTreeToGrid(entry);
 
-      if (isChopped) {
-        this._spawnStump(entry);
-      }
+      if (isChopped) this._spawnStump(entry);
     }
 
-    // Pine InstancedMeshes (1 trunk + 3 foliage cone tiers)
-    const pCount = pineTransforms.length;
-    this.pineTrunkGeo = new THREE.CylinderGeometry(0.24, 0.44, 7.6, 7);
-    this.pineTrunkGeo.translate(0, 3.8, 0);
-    this.pineCone1Geo = new THREE.ConeGeometry(2.85, 5.2, 8);
-    this.pineCone1Geo.translate(0, 6.2, 0);
-    this.pineCone2Geo = new THREE.ConeGeometry(2.25, 4.6, 8);
-    this.pineCone2Geo.translate(0, 8.9, 0);
-    this.pineCone3Geo = new THREE.ConeGeometry(1.5, 4.1, 7);
-    this.pineCone3Geo.translate(0, 11.4, 0);
+    const pineGeos = buildPineGeometries();
+    this.pineTrunkGeo = pineGeos.trunkGeo;
+    this.pineFoliageGeo = pineGeos.foliageGeo;
 
-    this.pineTrunkMesh = new THREE.InstancedMesh(this.pineTrunkGeo, this.barkMat, pCount);
-    this.pineCone1Mesh = new THREE.InstancedMesh(this.pineCone1Geo, this.pineLeafMat, pCount);
-    this.pineCone2Mesh = new THREE.InstancedMesh(this.pineCone2Geo, this.pineLeafMat, pCount);
-    this.pineCone3Mesh = new THREE.InstancedMesh(this.pineCone3Geo, this.pineLeafMat, pCount);
-
-    for (const m of [this.pineTrunkMesh, this.pineCone1Mesh, this.pineCone2Mesh, this.pineCone3Mesh]) {
+    this.pineTrunkMesh = new THREE.InstancedMesh(this.pineTrunkGeo, this.barkMat, pineTransforms.length);
+    this.pineFoliageMesh = new THREE.InstancedMesh(this.pineFoliageGeo, this.pineLeafMat, pineTransforms.length);
+    for (const m of [this.pineTrunkMesh, this.pineFoliageMesh]) {
       m.castShadow = true;
       m.receiveShadow = true;
       this.scene.add(m);
     }
 
     pineTransforms.forEach((t, i) => {
-      this.dummy.position.set(t.x, t.y - 0.1, t.z);
+      this.dummy.position.set(t.x, t.y - 0.14, t.z);
       this.dummy.rotation.set(0, t.rotY, 0);
       const s = t.chopped ? 0 : t.scale;
       this.dummy.scale.set(s, s, s);
       this.dummy.updateMatrix();
       this.pineTrunkMesh.setMatrixAt(i, this.dummy.matrix);
-      this.pineCone1Mesh.setMatrixAt(i, this.dummy.matrix);
-      this.pineCone2Mesh.setMatrixAt(i, this.dummy.matrix);
-      this.pineCone3Mesh.setMatrixAt(i, this.dummy.matrix);
+      this.pineFoliageMesh.setMatrixAt(i, this.dummy.matrix);
     });
+    this.pineTrunkMesh.instanceMatrix.needsUpdate = true;
+    this.pineFoliageMesh.instanceMatrix.needsUpdate = true;
 
-    // Birch InstancedMeshes (1 trunk + 1 crown)
-    const bCount = birchTransforms.length;
-    this.birchTrunkGeo = new THREE.CylinderGeometry(0.18, 0.3, 6.8, 7);
-    this.birchTrunkGeo.translate(0, 3.4, 0);
-    this.birchCrownGeo = new THREE.DodecahedronGeometry(2.35, 1);
-    this.birchCrownGeo.scale(1.0, 1.35, 1.0);
-    this.birchCrownGeo.translate(0, 7.6, 0);
+    const birchGeos = buildBirchGeometries();
+    this.birchTrunkGeo = birchGeos.trunkGeo;
+    this.birchFoliageGeo = birchGeos.foliageGeo;
 
-    this.birchTrunkMesh = new THREE.InstancedMesh(this.birchTrunkGeo, this.birchMat, bCount);
-    this.birchCrownMesh = new THREE.InstancedMesh(this.birchCrownGeo, this.birchLeafMat, bCount);
-    for (const m of [this.birchTrunkMesh, this.birchCrownMesh]) {
+    this.birchTrunkMesh = new THREE.InstancedMesh(this.birchTrunkGeo, this.birchMat, birchTransforms.length);
+    this.birchFoliageMesh = new THREE.InstancedMesh(this.birchFoliageGeo, this.birchLeafMat, birchTransforms.length);
+    for (const m of [this.birchTrunkMesh, this.birchFoliageMesh]) {
       m.castShadow = true;
       m.receiveShadow = true;
       this.scene.add(m);
     }
 
     birchTransforms.forEach((t, i) => {
-      this.dummy.position.set(t.x, t.y - 0.1, t.z);
+      this.dummy.position.set(t.x, t.y - 0.12, t.z);
       this.dummy.rotation.set(0, t.rotY, 0);
       const s = t.chopped ? 0 : t.scale;
       this.dummy.scale.set(s, s, s);
       this.dummy.updateMatrix();
       this.birchTrunkMesh.setMatrixAt(i, this.dummy.matrix);
-      this.birchCrownMesh.setMatrixAt(i, this.dummy.matrix);
+      this.birchFoliageMesh.setMatrixAt(i, this.dummy.matrix);
     });
-
-    this.pineTrunkMesh.instanceMatrix.needsUpdate = true;
-    this.pineCone1Mesh.instanceMatrix.needsUpdate = true;
-    this.pineCone2Mesh.instanceMatrix.needsUpdate = true;
-    this.pineCone3Mesh.instanceMatrix.needsUpdate = true;
     this.birchTrunkMesh.instanceMatrix.needsUpdate = true;
-    this.birchCrownMesh.instanceMatrix.needsUpdate = true;
+    this.birchFoliageMesh.instanceMatrix.needsUpdate = true;
   }
 
   _hideTreeInstance(t) {
@@ -230,18 +481,14 @@ export class ForestSystem {
     this.dummy.updateMatrix();
     if (t.type === 'pine') {
       this.pineTrunkMesh.setMatrixAt(t.instIdx, this.dummy.matrix);
-      this.pineCone1Mesh.setMatrixAt(t.instIdx, this.dummy.matrix);
-      this.pineCone2Mesh.setMatrixAt(t.instIdx, this.dummy.matrix);
-      this.pineCone3Mesh.setMatrixAt(t.instIdx, this.dummy.matrix);
+      this.pineFoliageMesh.setMatrixAt(t.instIdx, this.dummy.matrix);
       this.pineTrunkMesh.instanceMatrix.needsUpdate = true;
-      this.pineCone1Mesh.instanceMatrix.needsUpdate = true;
-      this.pineCone2Mesh.instanceMatrix.needsUpdate = true;
-      this.pineCone3Mesh.instanceMatrix.needsUpdate = true;
+      this.pineFoliageMesh.instanceMatrix.needsUpdate = true;
     } else {
       this.birchTrunkMesh.setMatrixAt(t.instIdx, this.dummy.matrix);
-      this.birchCrownMesh.setMatrixAt(t.instIdx, this.dummy.matrix);
+      this.birchFoliageMesh.setMatrixAt(t.instIdx, this.dummy.matrix);
       this.birchTrunkMesh.instanceMatrix.needsUpdate = true;
-      this.birchCrownMesh.instanceMatrix.needsUpdate = true;
+      this.birchFoliageMesh.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -249,33 +496,23 @@ export class ForestSystem {
     if (t.activeMesh) return;
     this._hideTreeInstance(t);
     const g = new THREE.Group();
-    g.position.set(t.x, t.y - 0.1, t.z);
+    g.position.set(t.x, t.y - 0.14, t.z);
     g.rotation.y = t.rotY;
     g.scale.setScalar(t.scale);
 
-    if (t.type === 'pine') {
-      const tr = new THREE.Mesh(this.pineTrunkGeo, this.barkMat);
-      tr.castShadow = true;
-      g.add(tr);
-      for (const geo of [this.pineCone1Geo, this.pineCone2Geo, this.pineCone3Geo]) {
-        const c = new THREE.Mesh(geo, this.pineLeafMat);
-        c.castShadow = true;
-        g.add(c);
-      }
-    } else {
-      const tr = new THREE.Mesh(this.birchTrunkGeo, this.birchMat);
-      tr.castShadow = true;
-      g.add(tr);
-      const cr = new THREE.Mesh(this.birchCrownGeo, this.birchLeafMat);
-      cr.castShadow = true;
-      g.add(cr);
-    }
-
-    // Visible wood V-notch carving block
-    const notch = new THREE.Mesh(
-      new THREE.BoxGeometry(0.45, 0.34, 0.55),
-      this.logEndMat
+    const tr = new THREE.Mesh(
+      t.type === 'pine' ? this.pineTrunkGeo : this.birchTrunkGeo,
+      t.type === 'pine' ? this.barkMat : this.birchMat
     );
+    tr.castShadow = true;
+    const fol = new THREE.Mesh(
+      t.type === 'pine' ? this.pineFoliageGeo : this.birchFoliageGeo,
+      t.type === 'pine' ? this.pineLeafMat : this.birchLeafMat
+    );
+    fol.castShadow = true;
+    g.add(tr, fol);
+
+    const notch = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.34, 0.55), this.logEndMat);
     notch.position.set(0.28, 1.15, 0);
     g.add(notch);
     t.notchMesh = notch;
@@ -285,8 +522,18 @@ export class ForestSystem {
   }
 
   _spawnStump(t) {
+    if (this.assets?.models?.stump) {
+      const s = this.assets.models.stump.clone();
+      s.position.set(t.x, t.y - 0.05, t.z);
+      s.rotation.y = t.rotY;
+      s.scale.setScalar(t.scale * 1.15);
+      s.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      this.scene.add(s);
+      t.stumpMesh = s;
+      return;
+    }
     const stump = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32 * t.scale, 0.45 * t.scale, 0.65, 8),
+      new THREE.CylinderGeometry(0.32 * t.scale, 0.45 * t.scale, 0.65, 10),
       [this.logSideMat, this.logEndMat, this.logSideMat]
     );
     stump.position.set(t.x, t.y + 0.25, t.z);
@@ -298,7 +545,7 @@ export class ForestSystem {
 
   spawnDroppedLog(x, z, rotY = Math.random() * Math.PI) {
     const y = this.terrain.getHeightAt(x, z);
-    const geo = new THREE.CylinderGeometry(0.19, 0.2, 2.35, 8);
+    const geo = new THREE.CylinderGeometry(0.19, 0.2, 2.35, 10);
     geo.rotateZ(Math.PI / 2);
     const mesh = new THREE.Mesh(geo, [this.logSideMat, this.logEndMat, this.logEndMat]);
     mesh.position.set(x, y + 0.22, z);
@@ -317,10 +564,7 @@ export class ForestSystem {
     if (t.notchMesh) {
       t.notchMesh.scale.set(0.8 + progress * 1.1, 0.7 + progress * 0.65, 1);
     }
-
-    if (particles) {
-      particles.burstWood(new THREE.Vector3(t.x, t.y + 1.2, t.z));
-    }
+    if (particles) particles.burstWood(new THREE.Vector3(t.x, t.y + 1.2, t.z));
     if (audio) audio.playChop();
 
     if (t.hp <= 0) {
@@ -346,14 +590,23 @@ export class ForestSystem {
   }
 
   _buildBushesAndHerbs() {
-    const bushGeo = new THREE.DodecahedronGeometry(0.9, 0);
-    const bushMat = new THREE.MeshStandardMaterial({
-      map: this.textures.get('leaf'),
-      color: 0x9ec97e,
-      roughness: 0.88
-    });
+    // Organic leaf-card shrubs instead of boxy dodecahedrons
+    const shrubCard = buildOrganicCard(1.35, 1.35, 0.22, 0.48, 1.0);
+    const parts = [];
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler();
+    for (let i = 0; i < 6; i++) {
+      const c = shrubCard.clone();
+      e.set(-0.55 - (i % 2) * 0.35, (i / 6) * Math.PI * 2, 0, 'YXZ');
+      q.setFromEuler(e);
+      m4.compose(new THREE.Vector3(0, 0.1, 0), q, new THREE.Vector3(1, 1, 1));
+      c.applyMatrix4(m4);
+      parts.push(normForMerge(c));
+    }
+    const bushGeo = mergeGeometries(parts, false);
     const bushCount = 90;
-    this.bushInst = new THREE.InstancedMesh(bushGeo, bushMat, bushCount);
+    this.bushInst = new THREE.InstancedMesh(bushGeo, this.birchLeafMat, bushCount);
     this.bushInst.receiveShadow = true;
 
     let placed = 0;
@@ -366,20 +619,20 @@ export class ForestSystem {
       const z = Math.sin(a) * d;
       if (!this._isValidForestPos(x, z, 9.5)) continue;
       const y = this.terrain.getHeightAt(x, z);
-      const s = 0.65 + this.rnd() * 0.55;
+      const s = 0.65 + this.rnd() * 0.52;
       const hasBerries = this.rnd() < 0.28;
-      this.dummy.position.set(x, y + 0.35 * s, z);
+      this.dummy.position.set(x, y - 0.04, z);
       this.dummy.rotation.set(0, this.rnd() * Math.PI, 0);
-      this.dummy.scale.set(s * 1.15, s * 0.8, s * 1.15);
+      this.dummy.scale.set(s, s * 0.85, s);
       this.dummy.updateMatrix();
       this.bushInst.setMatrixAt(placed, this.dummy.matrix);
       this.bushes.push({ idx: placed, x, y, z, hasBerries, cooldown: 0 });
       if (hasBerries) {
         const berryDot = new THREE.Mesh(
-          new THREE.SphereGeometry(0.08, 6, 6),
-          new THREE.MeshBasicMaterial({ color: 0x5c369e })
+          new THREE.SphereGeometry(0.07, 7, 7),
+          new THREE.MeshStandardMaterial({ color: 0x5c369e, roughness: 0.35 })
         );
-        berryDot.position.set(x + 0.35, y + 0.55, z + 0.2);
+        berryDot.position.set(x + 0.32, y + 0.52, z + 0.18);
         this.scene.add(berryDot);
       }
       placed++;
@@ -388,9 +641,8 @@ export class ForestSystem {
     this.bushInst.instanceMatrix.needsUpdate = true;
     this.scene.add(this.bushInst);
 
-    // Medicinal Aloe & Marigold herbs
-    const aloeMat = new THREE.MeshStandardMaterial({ color: 0x3b8f54, roughness: 0.7 });
-    const mariMat = new THREE.MeshStandardMaterial({ color: 0xe68422, roughness: 0.65 });
+    const aloeMat = new THREE.MeshStandardMaterial({ color: 0x3b8f54, roughness: 0.65 });
+    const mariMat = new THREE.MeshStandardMaterial({ color: 0xe68422, roughness: 0.6, emissive: 0x331800 });
     for (let i = 0; i < 30; i++) {
       const a = this.rnd() * Math.PI * 2;
       const d = 11 + this.rnd() * 44;
@@ -399,25 +651,38 @@ export class ForestSystem {
       if (!this._isValidForestPos(x, z, 9)) continue;
       const y = this.terrain.getHeightAt(x, z);
       const isAloe = i % 2 === 0;
-      const mesh = new THREE.Mesh(
-        isAloe ? new THREE.ConeGeometry(0.28, 0.55, 6) : new THREE.DodecahedronGeometry(0.22, 0),
-        isAloe ? aloeMat : mariMat
-      );
-      mesh.position.set(x, y + 0.22, z);
-      this.scene.add(mesh);
-      this.groundItems.push({
-        id: `herb_${i}`,
-        itemId: isAloe ? 'aloe' : 'marigold',
-        qty: 1,
-        x, y: y + 0.22, z,
-        mesh,
-        collected: false
-      });
+      const g = new THREE.Group();
+      if (isAloe) {
+        for (let l = 0; l < 5; l++) {
+          const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.52, 5), aloeMat);
+          leaf.position.set(0, 0.2, 0);
+          leaf.rotation.set(0.45, (l / 5) * Math.PI * 2, 0);
+          g.add(leaf);
+        }
+      } else {
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.025, 0.38, 5), aloeMat);
+        stem.position.y = 0.19;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), mariMat);
+        head.position.y = 0.4;
+        g.add(stem, head);
+      }
+      g.position.set(x, y, z);
+      this.scene.add(g);
+      this.groundItems.push({ id: `herb_${i}`, itemId: isAloe ? 'aloe' : 'marigold', qty: 1, x, y: y + 0.22, z, mesh: g, collected: false });
     }
   }
 
   _buildBouldersAndPickups() {
-    const bGeo = new THREE.DodecahedronGeometry(1.4, 1);
+    // Organic vertex-displaced mossy boulder geometry using Poly Haven rock PBR maps
+    const bGeo = new THREE.IcosahedronGeometry(1.4, 2);
+    const bp = bGeo.attributes.position;
+    for (let i = 0; i < bp.count; i++) {
+      const vx = bp.getX(i), vy = bp.getY(i), vz = bp.getZ(i);
+      const n = Math.sin(vx * 1.9 + 0.5) * Math.cos(vy * 2.1 - 0.3) * 0.2 + Math.sin(vz * 2.5) * 0.14;
+      bp.setXYZ(i, vx * (1 + n), vy * (0.72 + n * 0.6), vz * (1 + n));
+    }
+    bGeo.computeVertexNormals();
+
     const bCount = 55;
     this.boulderInst = new THREE.InstancedMesh(bGeo, this.rockMat, bCount);
     this.boulderInst.castShadow = true;
@@ -433,9 +698,9 @@ export class ForestSystem {
       if (!this._isValidForestPos(x, z, 12)) continue;
       const y = this.terrain.getHeightAt(x, z);
       const s = 0.65 + this.rnd() * 1.1;
-      this.dummy.position.set(x, y + s * 0.45, z);
+      this.dummy.position.set(x, y + s * 0.35, z);
       this.dummy.rotation.set(this.rnd(), this.rnd() * 3, this.rnd());
-      this.dummy.scale.set(s * 1.2, s * 0.75, s);
+      this.dummy.scale.set(s * 1.18, s * 0.8, s);
       this.dummy.updateMatrix();
       this.boulderInst.setMatrixAt(placed, this.dummy.matrix);
       this.boulders.push({ x, z, r: s * 1.25 });
@@ -445,10 +710,8 @@ export class ForestSystem {
     this.boulderInst.instanceMatrix.needsUpdate = true;
     this.scene.add(this.boulderInst);
 
-    // Ground small sticks
-    const stickGeo = new THREE.CylinderGeometry(0.035, 0.045, 0.95, 5);
+    const stickGeo = new THREE.CylinderGeometry(0.032, 0.044, 0.98, 6);
     stickGeo.rotateZ(Math.PI / 2);
-    const stickMat = new THREE.MeshStandardMaterial({ color: 0x5c422c, roughness: 0.95 });
     for (let i = 0; i < 55; i++) {
       const a = this.rnd() * Math.PI * 2;
       const d = 6 + this.rnd() * 52;
@@ -456,17 +719,14 @@ export class ForestSystem {
       const z = Math.sin(a) * d;
       const y = this.terrain.getHeightAt(x, z);
       if (y < 2.1) continue;
-      const mesh = new THREE.Mesh(stickGeo, stickMat);
+      const mesh = new THREE.Mesh(stickGeo, this.barkMat);
       mesh.position.set(x, y + 0.05, z);
       mesh.rotation.y = this.rnd() * Math.PI;
       this.scene.add(mesh);
-      this.groundItems.push({
-        id: `stk_${i}`, itemId: 'stick', qty: 1, x, y: y + 0.05, z, mesh, collected: false
-      });
+      this.groundItems.push({ id: `stk_${i}`, itemId: 'stick', qty: 1, x, y: y + 0.05, z, mesh, collected: false });
     }
 
-    // Ground small stones
-    const stoneGeo = new THREE.DodecahedronGeometry(0.18, 0);
+    const stoneGeo = new THREE.IcosahedronGeometry(0.18, 1);
     for (let i = 0; i < 42; i++) {
       const a = this.rnd() * Math.PI * 2;
       const d = 7 + this.rnd() * 52;
@@ -478,23 +738,57 @@ export class ForestSystem {
       mesh.position.set(x, y + 0.1, z);
       mesh.rotation.set(this.rnd(), this.rnd(), this.rnd());
       this.scene.add(mesh);
-      this.groundItems.push({
-        id: `stn_${i}`, itemId: 'stone', qty: 1, x, y: y + 0.1, z, mesh, collected: false
-      });
+      this.groundItems.push({ id: `stn_${i}`, itemId: 'stone', qty: 1, x, y: y + 0.1, z, mesh, collected: false });
     }
   }
 
-  _buildGrass(grassCount) {
-    const gGeo = new THREE.ConeGeometry(0.28, 0.72, 4);
-    gGeo.translate(0, 0.36, 0);
+  _buildFernsAndGrass(fernCount, grassCount) {
+    // 1. Real 3D photogrammetry fern_02 instanced across forest floor!
+    if (this.assets?.models?.fern) {
+      let fernMesh = null;
+      this.assets.models.fern.traverse((o) => { if (o.isMesh && !fernMesh) fernMesh = o; });
+      if (fernMesh) {
+        const fm = fernMesh.material.clone();
+        fm.side = THREE.DoubleSide;
+        fm.alphaTest = 0.4;
+        this.windUniforms.push(applyWindSway(fm, 0.08, 1.7, 'fern_wind_v2'));
+        this.fernInst = new THREE.InstancedMesh(fernMesh.geometry, fm, fernCount);
+        let fp = 0, tries = 0;
+        while (fp < fernCount && tries < fernCount * 5) {
+          tries++;
+          const a = this.rnd() * Math.PI * 2;
+          const d = 7 + Math.sqrt(this.rnd()) * 58;
+          const x = Math.cos(a) * d;
+          const z = Math.sin(a) * d;
+          const y = this.terrain.getHeightAt(x, z);
+          if (y < 2.6 || y > 12.2 || this.terrain.isInPond(x, z)) continue;
+          const s = 0.85 + this.rnd() * 0.75;
+          this.dummy.position.set(x, y - 0.03, z);
+          this.dummy.rotation.set(0, this.rnd() * Math.PI * 2, 0);
+          this.dummy.scale.setScalar(s);
+          this.dummy.updateMatrix();
+          this.fernInst.setMatrixAt(fp++, this.dummy.matrix);
+        }
+        this.fernInst.count = fp;
+        this.fernInst.instanceMatrix.needsUpdate = true;
+        this.scene.add(this.fernInst);
+      }
+    }
+
+    // 2. Wild photorealistic crossed grass_tuft.png clusters with wind sway!
+    const gGeo = buildCrossedGrassGeo();
     const gMat = new THREE.MeshStandardMaterial({
-      color: 0x3f632e,
-      roughness: 0.96,
-      flatShading: true
+      map: this.assets?.tex?.grass_tuft || null,
+      color: this.assets?.tex?.grass_tuft ? 0xcfd9b8 : 0x4b7434,
+      vertexColors: true,
+      alphaTest: 0.4,
+      side: THREE.DoubleSide,
+      roughness: 0.85,
+      metalness: 0.01
     });
+    this.windUniforms.push(applyWindSway(gMat, 0.11, 2.0, 'grass_wind_v2'));
     this.grassInst = new THREE.InstancedMesh(gGeo, gMat, grassCount);
-    let placed = 0;
-    let tries = 0;
+    let placed = 0, tries = 0;
     while (placed < grassCount && tries < grassCount * 4) {
       tries++;
       const a = this.rnd() * Math.PI * 2;
@@ -503,13 +797,12 @@ export class ForestSystem {
       const z = Math.sin(a) * d;
       const y = this.terrain.getHeightAt(x, z);
       if (y < 2.6 || y > 12.2 || this.terrain.isInPond(x, z)) continue;
-      const s = 0.55 + this.rnd() * 0.75;
-      this.dummy.position.set(x, y - 0.04, z);
-      this.dummy.rotation.set((this.rnd() - 0.5) * 0.2, this.rnd() * Math.PI, (this.rnd() - 0.5) * 0.2);
-      this.dummy.scale.set(s, s, s);
+      const s = 0.65 + this.rnd() * 0.72;
+      this.dummy.position.set(x, y - 0.06, z);
+      this.dummy.rotation.set(0, this.rnd() * Math.PI, 0);
+      this.dummy.scale.set(s, s * (0.8 + this.rnd() * 0.4), s);
       this.dummy.updateMatrix();
-      this.grassInst.setMatrixAt(placed, this.dummy.matrix);
-      placed++;
+      this.grassInst.setMatrixAt(placed++, this.dummy.matrix);
     }
     this.grassInst.count = placed;
     this.grassInst.instanceMatrix.needsUpdate = true;
@@ -523,8 +816,7 @@ export class ForestSystem {
     const g = new THREE.Group();
     g.position.set(ex, ey, ez);
 
-    // Rock arch boulders framing the dark cave mouth
-    const archGeo = new THREE.DodecahedronGeometry(3.2, 1);
+    const archGeo = new THREE.IcosahedronGeometry(3.2, 2);
     const leftRock = new THREE.Mesh(archGeo, this.rockMat);
     leftRock.position.set(-3.4, 1.8, 0.2);
     leftRock.scale.set(1.2, 1.4, 1.1);
@@ -538,27 +830,23 @@ export class ForestSystem {
     topRock.scale.set(1.9, 0.95, 1.2);
     topRock.castShadow = true;
 
-    // Pitch dark portal plane
     const hole = new THREE.Mesh(
       new THREE.PlaneGeometry(4.2, 4.4),
       new THREE.MeshBasicMaterial({ color: 0x050506 })
     );
     hole.position.set(0, 1.9, 0.15);
 
-    // Creepy tribal warning poles with skulls
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x4b3523, roughness: 0.9 });
     const skullMat = new THREE.MeshStandardMaterial({ color: 0xd9d1be, roughness: 0.72 });
     for (const sx of [-2.4, 2.4]) {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.7, 6), poleMat);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.7, 7), this.barkMat);
       pole.position.set(sx, 1.25, 2.8);
       pole.rotation.z = sx < 0 ? -0.14 : 0.14;
-      const skull = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), skullMat);
+      const skull = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), skullMat);
       skull.position.set(sx + (sx < 0 ? 0.18 : -0.18), 2.55, 2.8);
       g.add(pole, skull);
     }
 
-    // Subtle warm lantern beacon near entrance to make landmark discoverable
-    const lantern = new THREE.PointLight(0xd95f2c, 1.6, 12);
+    const lantern = new THREE.PointLight(0xd95f2c, 2.4, 14);
     lantern.position.set(0, 2.2, 2.1);
     g.add(leftRock, rightRock, topRock, hole, lantern);
     this.scene.add(g);
@@ -569,40 +857,49 @@ export class ForestSystem {
   _buildCaveInterior() {
     const ox = CAVE_ORIGIN.x;
     const oz = CAVE_ORIGIN.z;
-    const wallMat = new THREE.MeshStandardMaterial({
-      map: this.textures.get('caveWall'),
-      bumpMap: this.textures.get('rockBump'),
-      bumpScale: 0.25,
-      roughness: 0.95,
-      side: THREE.BackSide
-    });
-    const propRockMat = new THREE.MeshStandardMaterial({
-      map: this.textures.get('caveWall'),
-      roughness: 0.92
-    });
 
-    // Main vaulted cave cavern shell
-    const cavern = new THREE.Mesh(new THREE.CylinderGeometry(18, 22, 13, 18), wallMat);
+    // Damp wet specular rock walls using Poly Haven cliff normal map!
+    const wallMat = this.assets?.tex?.rock_diff
+      ? new THREE.MeshStandardMaterial({
+          map: this.assets.cloneTex('rock_diff', 4, 2),
+          normalMap: this.assets.cloneTex('rock_nor', 4, 2),
+          roughnessMap: this.assets.cloneTex('rock_rough', 4, 2),
+          color: 0x62666b,
+          roughness: 0.48,
+          metalness: 0.15,
+          side: THREE.BackSide
+        })
+      : new THREE.MeshStandardMaterial({ map: this.textures.get('caveWall'), roughness: 0.7, side: THREE.BackSide });
+
+    const propRockMat = wallMat.clone();
+    propRockMat.side = THREE.FrontSide;
+
+    // Jagged vertex-displaced cavern dome shell
+    const cavGeo = new THREE.CylinderGeometry(18, 22, 13, 28, 8);
+    const cp = cavGeo.attributes.position;
+    for (let i = 0; i < cp.count; i++) {
+      const vx = cp.getX(i), vy = cp.getY(i), vz = cp.getZ(i);
+      const disp = Math.sin(vx * 0.55 + vy * 0.8) * Math.cos(vz * 0.48) * 1.15;
+      cp.setX(i, vx + disp * 0.7);
+      cp.setZ(i, vz + disp * 0.7);
+    }
+    cavGeo.computeVertexNormals();
+    const cavern = new THREE.Mesh(cavGeo, wallMat);
     cavern.position.set(ox, 5.5, oz - 14);
     this.scene.add(cavern);
 
-    // Entry corridor dome connecting entrance rope
-    const corridor = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 7.5, 26, 12), wallMat);
+    const corGeo = new THREE.CylinderGeometry(6.5, 7.5, 26, 20, 6);
+    const corridor = new THREE.Mesh(corGeo, wallMat);
     corridor.rotation.x = Math.PI / 2;
     corridor.position.set(ox, 2.5, oz + 2);
     this.scene.add(corridor);
 
-    // Solid cave floor
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(54, 62),
-      new THREE.MeshStandardMaterial({ map: this.textures.get('caveWall'), roughness: 0.94 })
-    );
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(54, 62), propRockMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(ox, 0, oz - 10);
     this.scene.add(floor);
 
-    // Stalactites & stalagmites
-    const coneGeo = new THREE.ConeGeometry(0.65, 3.8, 7);
+    const coneGeo = new THREE.ConeGeometry(0.65, 3.8, 9);
     for (let i = 0; i < 20; i++) {
       const a = (i / 20) * Math.PI * 2;
       const r = 7 + (i % 3) * 4.2;
@@ -619,64 +916,69 @@ export class ForestSystem {
       this.scene.add(st);
     }
 
-    // Bioluminescent cyan cave mushrooms + soft point lights
-    const glowMat = new THREE.MeshBasicMaterial({ color: 0x3ed4dc });
+    // Bioluminescent cyan cave mushrooms (emissive > 1.0 triggers subtle UnrealBloom glow!)
+    const glowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.32, 1.85, 2.05) });
+    const stemMat = new THREE.MeshStandardMaterial({ color: 0x265b62, roughness: 0.6 });
     const glowSpots = [
-      [ox - 4, oz + 4], [ox + 4, oz - 4], [ox - 9, oz - 15], [ox + 8, oz - 18], [ox, oz - 25]
+      [ox - 3.6, oz + 3.5], [ox + 3.8, oz - 4.0], [ox - 8.5, oz - 14.5], [ox + 8.0, oz - 17.5], [ox, oz - 24.5]
     ];
     for (const [gx, gz] of glowSpots) {
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6), glowMat);
-      cap.scale.set(1.2, 0.55, 1.2);
-      cap.position.set(gx, 0.55, gz);
-      const lt = new THREE.PointLight(0x2fb5c2, 1.6, 13);
-      lt.position.set(gx, 1.2, gz);
-      this.scene.add(cap, lt);
+      for (let k = 0; k < 3; k++) {
+        const dx = (k - 1) * 0.42;
+        const h = 0.4 + k * 0.14;
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, h, 6), stemMat);
+        stem.position.set(gx + dx, h * 0.5, gz + (k % 2) * 0.25);
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.22 + k * 0.05, 10, 8), glowMat);
+        cap.scale.set(1.25, 0.48, 1.25);
+        cap.position.set(gx + dx, h, gz + (k % 2) * 0.25);
+        this.scene.add(stem, cap);
+      }
+      const lt = new THREE.PointLight(0x2cd8ea, 3.0, 15);
+      lt.position.set(gx, 1.4, gz);
+      this.scene.add(lt);
     }
 
-    // Shallow glowing underground pool
     const pool = new THREE.Mesh(
-      new THREE.CircleGeometry(4.2, 16),
-      new THREE.MeshStandardMaterial({ color: 0x103c42, roughness: 0.15, metalness: 0.3 })
+      new THREE.CircleGeometry(4.4, 24),
+      new THREE.MeshStandardMaterial({ color: 0x0d363d, roughness: 0.08, metalness: 0.72 })
     );
     pool.rotation.x = -Math.PI / 2;
     pool.position.set(ox - 5, 0.06, oz - 13);
     this.scene.add(pool);
 
-    // Exit rope back to surface
     const rope = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.06, 0.06, 10, 6),
+      new THREE.CylinderGeometry(0.06, 0.06, 10, 8),
       new THREE.MeshStandardMaterial({ color: 0x9b8259, roughness: 0.9 })
     );
     rope.position.set(ox, 4.8, oz + 12.2);
     this.scene.add(rope);
-    const exitLight = new THREE.PointLight(0xd9e8ff, 1.8, 12);
+    const exitLight = new THREE.PointLight(0xd9e8ff, 2.2, 14);
     exitLight.position.set(ox, 6.2, oz + 11.5);
     this.scene.add(exitLight);
     this.caveExitWorld = new THREE.Vector3(ox, 1.2, oz + 11.5);
 
-    // Cave rare weapons & supply crates
     const addCaveLoot = (id, itemId, label, x, z, colorHex, geoType) => {
       if (this.collectedCaveItems.has(id)) return;
       let mesh;
       if (geoType === 'axe') {
         mesh = new THREE.Group();
-        const h = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.95, 0.08), new THREE.MeshStandardMaterial({ color: 0x5c3c20 }));
-        const b = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.06), new THREE.MeshStandardMaterial({ color: 0x9ca4ad, metalness: 0.85, roughness: 0.25 }));
+        const h = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.95, 0.08), this.barkMat);
+        const b = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.24, 0.06), new THREE.MeshStandardMaterial({ color: 0xb4bcc4, metalness: 0.9, roughness: 0.2 }));
         b.position.set(0.14, 0.38, 0);
         mesh.add(h, b);
         mesh.rotation.z = 0.5;
         mesh.position.set(x, 0.65, z);
       } else if (geoType === 'katana') {
         mesh = new THREE.Mesh(
-          new THREE.BoxGeometry(0.06, 1.35, 0.1),
-          new THREE.MeshStandardMaterial({ color: 0xd9e2ec, metalness: 0.95, roughness: 0.15 })
+          new THREE.BoxGeometry(0.05, 1.35, 0.09),
+          new THREE.MeshStandardMaterial({ color: 0xd9e2ec, metalness: 0.96, roughness: 0.12 })
         );
         mesh.rotation.z = -0.3;
         mesh.position.set(x, 0.8, z);
       } else {
         mesh = new THREE.Mesh(
           new THREE.BoxGeometry(0.75, 0.48, 0.62),
-          new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.78 })
+          new THREE.MeshStandardMaterial({ map: this.assets?.tex?.planks_diff || null, color: colorHex, roughness: 0.78 })
         );
         mesh.position.set(x, 0.26, z);
       }
@@ -686,8 +988,8 @@ export class ForestSystem {
 
     addCaveLoot('cave_modern_axe', 'modern_axe', 'Modern Balta', ox + 7.5, oz - 16.5, 0xaaaaaa, 'axe');
     addCaveLoot('cave_katana', 'katana', 'Katana', ox - 8.5, oz - 20.5, 0xdde5ed, 'katana');
-    addCaveLoot('cave_crate_1', 'meds', 'İlaç Sandığı (+2 İlaç, +2 Kumaş)', ox + 2.5, oz - 10.5, 0x6b472b, 'crate');
-    addCaveLoot('cave_crate_2', 'flare', 'Malzeme Sandığı (+2 Fişek, +2 İçki)', ox - 1.5, oz - 23.0, 0x4f4438, 'crate');
+    addCaveLoot('cave_crate_1', 'meds', 'İlaç Sandığı (+2 İlaç, +2 Kumaş)', ox + 2.5, oz - 10.5, 0x8b674b, 'crate');
+    addCaveLoot('cave_crate_2', 'flare', 'Malzeme Sandığı (+2 Fişek, +2 İçki)', ox - 1.5, oz - 23.0, 0x6f6458, 'crate');
   }
 
   getNearbyTrees(x, z, radius = 3.5) {
@@ -708,7 +1010,6 @@ export class ForestSystem {
 
   resolveWorldCollisions(pos, playerRadius = 0.45) {
     if (pos.x > 250) {
-      // Constrain to cave interior walls
       const ox = CAVE_ORIGIN.x;
       const oz = CAVE_ORIGIN.z;
       const inCorridor = pos.z > oz - 5;
@@ -736,7 +1037,6 @@ export class ForestSystem {
       return;
     }
 
-    // Surface tree trunks
     const trees = this.getNearbyTrees(pos.x, pos.z, 2.5);
     for (const t of trees) {
       if (t.chopped) continue;
@@ -750,7 +1050,6 @@ export class ForestSystem {
       }
     }
 
-    // Boulders
     for (const b of this.boulders) {
       const dx = pos.x - b.x;
       const dz = pos.z - b.z;
@@ -764,6 +1063,11 @@ export class ForestSystem {
   }
 
   update(dt, onTreeLand) {
+    const nowSec = performance.now() * 0.001;
+    for (const u of this.windUniforms) {
+      u.uWindTime.value = nowSec;
+    }
+
     for (let i = this.fallingTrees.length - 1; i >= 0; i--) {
       const ft = this.fallingTrees[i];
       if (!ft.fallen) {
@@ -779,7 +1083,6 @@ export class ForestSystem {
             this.scene.remove(t.activeMesh);
             t.activeMesh = null;
           }
-          // Spawn 3-4 pickupable logs along the felled trunk
           const logCount = t.type === 'pine' ? 4 : 3;
           for (let k = 1; k <= logCount; k++) {
             const dist = k * 1.9 + 0.5;
@@ -795,7 +1098,6 @@ export class ForestSystem {
       }
     }
 
-    // Gentle bush cooldown tick
     for (const b of this.bushes) {
       if (b.cooldown > 0) b.cooldown -= dt;
     }

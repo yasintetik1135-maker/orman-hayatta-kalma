@@ -64,6 +64,50 @@ html, body {
 }
 #cave-fade.active { opacity: 1; }
 
+/* Loading Overlay */
+#loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: radial-gradient(circle at 50% 42%, #19261d 0%, #090e0b 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.45s ease;
+}
+#loading-overlay.done {
+  opacity: 0;
+  pointer-events: none;
+}
+.load-box {
+  width: min(82vw, 340px);
+  text-align: center;
+}
+.load-box h2 {
+  margin: 0 0 6px;
+  font-size: 2.4rem;
+  letter-spacing: 0.24em;
+  color: #f0e8d4;
+}
+.load-box p {
+  margin: 0 0 14px;
+  font-size: 0.82rem;
+  color: #c8be9f;
+}
+.load-track {
+  height: 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+#load-bar {
+  width: 6%;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #a8491b, #eb9144);
+  transition: width 0.15s ease;
+}
+
 /* Title Screen */
 #title-screen {
   position: fixed;

@@ -192,9 +192,9 @@ export class Player {
       this.pos.y + this.currentEyeHeight + bobY + shakeY,
       this.pos.z + rightZ * bobX
     );
+    this.camera.up.set(0, 1, 0);
     this.camera.rotation.order = 'YXZ';
-    this.camera.rotation.y = this.yaw;
-    this.camera.rotation.x = this.pitch + shakeY * 0.25;
+    this.camera.rotation.set(this.pitch + shakeY * 0.25, this.yaw, 0, 'YXZ');
 
     // Survival vitals tick
     this._updateVitals(dt, worldRefs);

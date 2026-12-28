@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GameRenderer } from './engine/Renderer.js';
 import { ProceduralTextures } from './engine/Textures.js';
+import { AssetManager } from './engine/AssetManager.js';
 import { AudioEngine } from './engine/AudioEngine.js';
 import { InputManager } from './engine/InputManager.js';
 import { Terrain, CRASH_CENTER, POND_CENTER, CAVE_ENTRANCE, CAVE_ORIGIN } from './world/Terrain.js';
@@ -24,6 +25,7 @@ class OrmanGame {
     this.settings = SaveSystem.loadSettings();
     this.renderer = new GameRenderer(this.canvas, this.settings.quality);
     this.textures = new ProceduralTextures();
+    this.assets = new AssetManager(this.renderer.renderer);
     this.audio = new AudioEngine();
     this.audio.setVolume(this.settings.volume);
 
@@ -36,6 +38,7 @@ class OrmanGame {
     this.activeInteract = null;
     this.objectiveText = 'Uçak enkazındaki bavulları kır, ağaç kes ve ateş yak.';
     this.appBackgroundPaused = false;
+    this.ready = false;
 
     this.input = new InputManager({
       lookSensitivity: this.settings.sensitivity,
@@ -84,16 +87,39 @@ class OrmanGame {
 
     this.ui.applyTouchVisibility(this.settings.touchMode);
     this._bindAndroidHooks();
-    this._initWorld(null);
     this._exposeDebugHooks();
 
-    // Pointer lock shortcut on desktop canvas click (not touch)
     document.getElementById('look-zone').addEventListener('dblclick', () => {
       if (this.mode === 'playing' && !this.input.isTouchActive && this.canvas.requestPointerLock) {
         try { this.canvas.requestPointerLock(); } catch {}
       }
     });
 
+    this._boot();
+  }
+
+  async _boot() {
+    const loadOverlay = document.getElementById('loading-overlay');
+    const loadBar = document.getElementById('load-bar');
+    const loadStatus = document.getElementById('load-status');
+
+    await this.assets.loadAll((pct, label) => {
+      if (loadBar) loadBar.style.width = `${pct}%`;
+      if (loadStatus) loadStatus.textContent = label;
+    });
+
+    if (this.assets.envMap) {
+      this.renderer.setEnvironment(this.assets.envMap);
+    }
+
+    this._initWorld(null);
+    this.ready = true;
+    this.ui.setTitleVisible(true);
+    if (loadOverlay) {
+      loadOverlay.classList.add('done');
+      setTimeout(() => loadOverlay.remove(), 500);
+    }
+    this.lastTime = performance.now();
     requestAnimationFrame((t) => this._loop(t));
   }
 
@@ -140,23 +166,31 @@ class OrmanGame {
   _initWorld(saveData) {
     this._disposeWorld();
 
-    this.terrain = new Terrain(this.renderer.scene, this.textures);
+    this.terrain = new Terrain(this.renderer.scene, this.textures, this.assets);
     this.sky = new SkyAndWeather(this.renderer.scene, this.renderer);
-    this.water = new WaterSystem(this.renderer.scene, this.textures);
+    this.water = new WaterSystem(this.renderer.scene);
     this.particles = new ParticleSystem(this.renderer.scene);
 
-    this.crashSite = new CrashSite(this.renderer.scene, this.terrain, this.textures, saveData?.smashedSuitcases || []);
-    this.forest = new ForestSystem(this.renderer.scene, this.terrain, this.textures, this.renderer.preset.grassCount, {
-      choppedTrees: saveData?.choppedTrees || [],
-      cavePickups: saveData?.cavePickups || []
-    });
-    this.buildings = new BuildingSystem(this.renderer.scene, this.terrain, this.textures, saveData?.buildings || []);
+    this.crashSite = new CrashSite(this.renderer.scene, this.terrain, this.textures, saveData?.smashedSuitcases || [], this.assets);
+    this.forest = new ForestSystem(
+      this.renderer.scene,
+      this.terrain,
+      this.textures,
+      this.renderer.preset.grassCount,
+      {
+        choppedTrees: saveData?.choppedTrees || [],
+        cavePickups: saveData?.cavePickups || []
+      },
+      this.assets,
+      this.renderer.preset.fernCount || 190
+    );
+    this.buildings = new BuildingSystem(this.renderer.scene, this.terrain, this.textures, saveData?.buildings || [], this.assets);
     this.cannibals = new CannibalAI(this.renderer.scene, this.terrain, this.textures);
     this.wildlife = new Wildlife(this.renderer.scene, this.terrain);
 
     this.inventory = new Inventory();
     this.player = new Player(this.renderer.camera, this.terrain);
-    this.viewModel = new ViewModel(this.renderer.viewModelScene, this.renderer.scene, this.textures);
+    this.viewModel = new ViewModel(this.renderer.viewModelScene, this.renderer.scene, this.textures, this.assets);
 
     if (saveData) {
       this.inventory.deserialize(saveData.inventory);
@@ -176,6 +210,9 @@ class OrmanGame {
     this.audio.unlock();
     this.audio.playUiClick();
     this._initWorld(null);
+    this.player.isCave = !!this.player.isCave;
+    this.renderer.camera.up.set(0, 1, 0);
+    this.renderer.camera.rotation.set(this.player.pitch, this.player.yaw, 0, 'YXZ');
     this.mode = 'playing';
     this.input.setPaused(false);
     this.ui.closeAllDialogs();
@@ -191,6 +228,8 @@ class OrmanGame {
       return;
     }
     this._initWorld(save);
+    this.renderer.camera.up.set(0, 1, 0);
+    this.renderer.camera.rotation.set(this.player.pitch, this.player.yaw, 0, 'YXZ');
     this.mode = 'playing';
     this.input.setPaused(false);
     this.ui.closeAllDialogs();
@@ -801,17 +840,20 @@ class OrmanGame {
   _exposeDebugHooks() {
     window.__ormanDebug = {
       getState: () => ({
+        ready: this.ready,
+        cameraRoll: this.renderer.camera.rotation.z,
         mode: this.mode,
-        player: { ...this.player.pos, yaw: this.player.yaw, isCave: this.player.isCave, health: this.player.health },
-        day: this.sky.day,
-        timeOfDay: this.sky.timeOfDay,
-        trees: this.forest.trees.length,
-        chopped: this.forest.choppedTreeIds.size,
-        suitcases: this.crashSite.suitcases.length,
-        smashed: this.crashSite.smashedIds.size,
-        cannibals: this.cannibals.enemies.length,
-        inventory: this.inventory.items
+        player: { ...this.player?.pos, yaw: this.player?.yaw, isCave: this.player?.isCave, health: this.player?.health },
+        day: this.sky?.day,
+        timeOfDay: this.sky?.timeOfDay,
+        trees: this.forest?.trees?.length,
+        chopped: this.forest?.choppedTreeIds?.size,
+        suitcases: this.crashSite?.suitcases?.length,
+        smashed: this.crashSite?.smashedIds?.size,
+        cannibals: this.cannibals?.enemies?.length,
+        inventory: this.inventory?.items
       }),
+      setTitleOrbitAngle: (a) => { this.titleOrbitAngle = a; },
       setTime: (h) => { this.sky.timeOfDay = h; },
       setLighter: (on) => { this.player.isLighterOn = !!on; },
       spawnCannibalFront: () => {
@@ -880,9 +922,11 @@ class OrmanGame {
       const cz = CRASH_CENTER.z + Math.cos(this.titleOrbitAngle) * 19.5;
       const cy = this.terrain.getHeightAt(cx, cz) + 6.5;
       this.renderer.camera.position.set(cx, cy, cz);
+      this.renderer.camera.up.set(0, 1, 0);
       this.renderer.camera.lookAt(CRASH_CENTER.x, this.terrain.getHeightAt(CRASH_CENTER.x, CRASH_CENTER.z) + 1.4, CRASH_CENTER.z);
       this.sky.update(dt * 0.2, this.renderer.camera.position, false, null);
-      this.water.update(dt);
+      this.water.update(dt, this.sky);
+      this.forest.update(dt, null);
       this.crashSite.update(dt, this.particles, false);
       this.particles.update(dt);
       this.renderer.render(false);
@@ -902,7 +946,7 @@ class OrmanGame {
       this.viewModel.updateProjectiles(dt, this.terrain, this.cannibals, this.wildlife, this.particles, this.audio);
 
       this.sky.update(dt, this.player.pos, this.player.isCave, this.audio);
-      this.water.update(dt);
+      this.water.update(dt, this.sky);
       this.crashSite.update(dt, this.particles, this.player.isCave);
       this.forest.update(dt, (tree) => {
         this.player.addShake(0.32);
